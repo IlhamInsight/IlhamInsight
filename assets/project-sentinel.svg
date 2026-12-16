@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="140" viewBox="0 0 432 140" fill="none">
+  <defs>
+    <style>
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
+      .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="430" height="138" rx="12" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
+  <line x1="20" y1="1.5" x2="112" y2="1.5" stroke="#ef4444" stroke-opacity="0.7" stroke-width="2" />
+
+  <!-- Repo Icon + Name -->
+  <path d="M22 22h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H22a2 2 0 0 1-2-2V24a2 2 0 0 1 2-2zm1 3v9.5h9V25h-9z" fill="#6b7280" />
+  <text x="42" y="34" class="mono" fill="#ff4b45" font-size="14" font-weight="700">sentinel2-jatim-lulc-app</text>
+
+  <!-- Status Badge -->
+  <rect x="356" y="19" width="54" height="20" rx="10" fill="#16161f" stroke="#2a2a36" stroke-width="1" />
+  <text x="383" y="32.5" text-anchor="middle" class="mono" fill="#9ca3af" font-size="9.5" font-weight="600">PUBLIC</text>
+
+  <!-- Description -->
+  <text x="22" y="62" class="sans" fill="#d4d4d8" font-size="12.5">Sentinel-2 East Java land-use &amp; land-cover</text>
+  <text x="22" y="81" class="sans" fill="#9ca3af" font-size="12.5">classification app with satellite basemaps.</text>
+
+  <!-- Footer Language & Tags -->
+  <circle cx="26" cy="112" r="4" fill="#3776AB" /><text x="36" y="116" class="mono" fill="#d4d4d8" font-size="10.5">Python</text><rect x="89.0" y="101" width="38.8" height="20" rx="5" fill="#14141c" stroke="#252530" stroke-width="1" /><text x="108.4" y="114.5" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="10">LULC</text><rect x="134.8" y="101" width="32.6" height="20" rx="5" fill="#14141c" stroke="#252530" stroke-width="1" /><text x="151.1" y="114.5" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="10">GIS</text><rect x="174.4" y="101" width="26.4" height="20" rx="5" fill="#14141c" stroke="#252530" stroke-width="1" /><text x="187.6" y="114.5" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="10">ML</text>
+</svg>
