@@ -30,7 +30,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/
+          git add assets/ scripts/github_snapshot.json scripts/contributions_snapshot.json
           if git diff --cached --quiet; then
             echo "No SVG changes detected."
           else

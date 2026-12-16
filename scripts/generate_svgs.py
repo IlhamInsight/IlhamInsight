@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """
-Generate custom dark-crimson terminal SVGs for IlhamInsight's GitHub Profile README.
+Generate animated dark-crimson terminal SVGs for IlhamInsight's GitHub Profile README.
 
 Usage:
-  # Local generation from cached scratch data:
+  # Local generation from cached snapshot (instant, offline-safe):
+  python scripts/generate_svgs.py --snapshot
+
+  # Local generation from scratch cache directory (recomputes avatar matrix too):
   python scripts/generate_svgs.py --cache-dir <dir>
 
-  # Live generation (used by GitHub Actions daily workflow):
+  # Live generation (used by GitHub Actions daily workflow; uses GraphQL with GITHUB_TOKEN
+  # and safely falls back to scripts/github_snapshot.json if unauthenticated REST hits rate limit):
   python scripts/generate_svgs.py --live
 """
 
@@ -16,6 +20,7 @@ import json
 import math
 import os
 import re
+import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +29,22 @@ USERNAME = "IlhamInsight"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = REPO_ROOT / "assets"
 AVATAR_MATRIX_PATH = REPO_ROOT / "scripts" / "avatar_matrix.json"
+SNAPSHOT_PATH = REPO_ROOT / "scripts" / "github_snapshot.json"
+CONTRIB_CACHE_PATH = REPO_ROOT / "scripts" / "contributions_snapshot.json"
+
+# Only true programming & web markup/style languages (exclude Docker, Jupyter JSON, Java, Hack, Shell)
+EXCLUDED_LANGUAGES = {
+    "_error",
+    "Dockerfile",
+    "Jupyter Notebook",
+    "Java",
+    "Hack",
+    "Shell",
+    "PowerShell",
+    "Batchfile",
+    "Makefile",
+    "Procfile",
+}
 
 # ---------------------------------------------------------------------------
 # 5x7 / 7x7 LED pixel font for "ILHAM"
@@ -76,12 +97,117 @@ PIXEL_FONT = {
     ],
 }
 
+
 # ---------------------------------------------------------------------------
-# Fetch live GitHub data (zero external deps)
+# Fetch live GitHub data (GraphQL with token = 1 API call; safe REST fallback)
 # ---------------------------------------------------------------------------
-def fetch_live_data(token=None):
+def fetch_live_graphql(token):
+    query = """
+    query($login: String!) {
+      user(login: $login) {
+        login
+        name
+        followers { totalCount }
+        repositories(first: 100, ownerAffiliations: OWNER, isFork: false, privacy: PUBLIC) {
+          totalCount
+          nodes {
+            name
+            stargazerCount
+            languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
+              edges {
+                size
+                node { name }
+              }
+            }
+          }
+        }
+        allPublicRepos: repositories(first: 1, ownerAffiliations: OWNER, privacy: PUBLIC) {
+          totalCount
+        }
+        pullRequests(first: 1) { totalCount }
+        issues(first: 1) { totalCount }
+        contributionsCollection {
+          totalCommitContributions
+          restrictedContributionsCount
+          contributionCalendar {
+            totalContributions
+            weeks {
+              contributionDays {
+                date
+                contributionCount
+                contributionLevel
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+    payload = json.dumps({"query": query, "variables": {"login": USERNAME}}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.github.com/graphql",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "IlhamInsight-Profile-Generator/2.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    if "errors" in raw:
+        raise RuntimeError(f"GraphQL errors: {raw['errors']}")
+
+    u = raw["data"]["user"]
+    repo_nodes = u["repositories"]["nodes"]
+    repos = []
+    repo_langs = {}
+    for node in repo_nodes:
+        repos.append({
+            "name": node["name"],
+            "fork": False,
+            "stargazers_count": node["stargazerCount"],
+        })
+        ldict = {}
+        for edge in node["languages"]["edges"]:
+            ldict[edge["node"]["name"]] = edge["size"]
+        repo_langs[node["name"]] = ldict
+
+    data = {
+        "user": {
+            "login": u["login"],
+            "name": u["name"],
+            "public_repos": u["allPublicRepos"]["totalCount"],
+            "followers": u["followers"]["totalCount"],
+        },
+        "repos": repos,
+        "repo_languages": repo_langs,
+        "prs_count": u["pullRequests"]["totalCount"],
+        "issues_count": u["issues"]["totalCount"],
+        "commits_count": u["contributionsCollection"]["totalCommitContributions"],
+    }
+
+    lvl_map = {
+        "NONE": 0,
+        "FIRST_QUARTILE": 1,
+        "SECOND_QUARTILE": 2,
+        "THIRD_QUARTILE": 3,
+        "FOURTH_QUARTILE": 4,
+    }
+    days = []
+    cal = u["contributionsCollection"]["contributionCalendar"]
+    for wk in cal["weeks"]:
+        for d in wk["contributionDays"]:
+            days.append((d["date"], lvl_map.get(d["contributionLevel"], 0), d["contributionCount"]))
+
+    return data, build_contrib_info(days, cal["totalContributions"])
+
+
+def fetch_live_rest(token=None):
+    snapshot = load_snapshot()
     headers = {
-        "User-Agent": "IlhamInsight-Profile-Generator/1.0",
+        "User-Agent": "IlhamInsight-Profile-Generator/2.0",
         "Accept": "application/vnd.github+json",
     }
     if token:
@@ -99,25 +225,55 @@ def fetch_live_data(token=None):
     def get_json(url):
         return json.loads(get_text(url))
 
-    data = {}
-    data["user"] = get_json(f"https://api.github.com/users/{USERNAME}")
-    repos = get_json(f"https://api.github.com/users/{USERNAME}/repos?per_page=100&sort=updated")
-    data["repos"] = repos
+    rate_limited = False
+    try:
+        user = get_json(f"https://api.github.com/users/{USERNAME}")
+        repos = get_json(f"https://api.github.com/users/{USERNAME}/repos?per_page=100&sort=updated")
+    except urllib.error.HTTPError as e:
+        if e.code == 403 and snapshot:
+            print("[WARN] GitHub REST API rate-limited (403). Using verified local snapshot for repo & language stats.")
+            contrib_html = get_text(f"https://github.com/users/{USERNAME}/contributions", accept="text/html")
+            return snapshot, parse_contributions(contrib_html), False
+        raise
 
-    repo_langs = {}
-    lang_totals = {}
-    for r in repos:
-        if r.get("fork"):
-            continue
+    owned_repos = [r for r in repos if not r.get("fork")]
+    repo_langs = dict(snapshot.get("repo_languages", {})) if snapshot else {}
+    fetched_ok = 0
+    for r in owned_repos:
         try:
             langs = get_json(r["languages_url"])
             repo_langs[r["name"]] = langs
-            for k, v in langs.items():
-                lang_totals[k] = lang_totals.get(k, 0) + v
+            fetched_ok += 1
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                rate_limited = True
+                break
         except Exception:
             pass
-    data["repo_languages"] = repo_langs
-    data["language_totals"] = lang_totals
+
+    if rate_limited:
+        print(
+            f"[WARN] GitHub REST API rate-limited after {fetched_ok}/{len(owned_repos)} repos. "
+            "Preserving full language stats from scripts/github_snapshot.json."
+        )
+
+    data = {
+        "user": {
+            "login": user.get("login", USERNAME),
+            "name": user.get("name"),
+            "public_repos": user.get("public_repos", len(repos)),
+            "followers": user.get("followers", 0),
+        },
+        "repos": [
+            {
+                "name": r["name"],
+                "fork": r.get("fork", False),
+                "stargazers_count": r.get("stargazers_count", 0),
+            }
+            for r in repos
+        ],
+        "repo_languages": repo_langs,
+    }
 
     for key, url in [
         ("prs_count", f"https://api.github.com/search/issues?q=author:{USERNAME}+type:pr&per_page=1"),
@@ -127,44 +283,28 @@ def fetch_live_data(token=None):
         try:
             data[key] = get_json(url).get("total_count", 0)
         except Exception:
-            data[key] = 0
+            data[key] = snapshot.get(key, 0) if snapshot else 0
 
     contrib_html = get_text(f"https://github.com/users/{USERNAME}/contributions", accept="text/html")
-    return data, contrib_html
+    return data, parse_contributions(contrib_html), (not rate_limited)
+
+
+def load_snapshot():
+    if SNAPSHOT_PATH.exists():
+        return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    return None
+
+
+def save_snapshot(data):
+    SNAPSHOT_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
-# Parse contributions HTML
+# Contributions parsing & streak computation
 # ---------------------------------------------------------------------------
-def parse_contributions(contrib_html):
-    cells = re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*data-level="(\d)"', contrib_html)
-    if not cells:
-        rev = re.findall(r'data-level="(\d)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', contrib_html)
-        cells = [(d, l) for l, d in rev]
-
-    id_to_date = dict(re.findall(r'id="(contribution-day-component-[^"]+)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', contrib_html))
-    if not id_to_date:
-        id_to_date = {i: d for d, i in re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="(contribution-day-component-[^"]+)"', contrib_html)}
-
-    tooltips = re.findall(r'for="(contribution-day-component-[^"]+)"[^>]*>([^<]+)<', contrib_html)
-    date_counts = {}
-    for tid, txt in tooltips:
-        dt = id_to_date.get(tid)
-        if not dt:
-            continue
-        m = re.match(r"(\d+)\s+contribution", txt.strip())
-        date_counts[dt] = int(m.group(1)) if m else 0
-
-    dedup = {}
-    for d, lvl in cells:
-        dedup[d] = int(lvl)
-    days = [(d, dedup[d], date_counts.get(d, 0)) for d in sorted(dedup.keys())]
-
-    total = sum(c for _, _, c in days)
-    if total == 0:
-        m_tot = re.search(r"([\d,]+)\s+contributions\s+in\s+the\s+last\s+year", contrib_html, re.I)
-        if m_tot:
-            total = int(m_tot.group(1).replace(",", ""))
+def build_contrib_info(days, total_override=None):
+    days = sorted(days, key=lambda x: x[0])
+    total = total_override if (total_override is not None and total_override > 0) else sum(c for _, _, c in days)
 
     longest = 0
     longest_dates = set()
@@ -172,8 +312,7 @@ def parse_contributions(contrib_html):
     cur = 0
     cur_list = []
     for d, lvl, cnt in days:
-        active = (cnt > 0) or (lvl > 0)
-        if active:
+        if cnt > 0 or lvl > 0:
             cur += 1
             cur_list.append(d)
             if cur > longest:
@@ -211,6 +350,49 @@ def parse_contributions(contrib_html):
     }
 
 
+def parse_contributions(contrib_html):
+    cells = re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*data-level="(\d)"', contrib_html)
+    if not cells:
+        rev = re.findall(r'data-level="(\d)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', contrib_html)
+        cells = [(d, l) for l, d in rev]
+
+    id_to_date = dict(re.findall(r'id="(contribution-day-component-[^"]+)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', contrib_html))
+    if not id_to_date:
+        id_to_date = {i: d for d, i in re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="(contribution-day-component-[^"]+)"', contrib_html)}
+
+    tooltips = re.findall(r'for="(contribution-day-component-[^"]+)"[^>]*>([^<]+)<', contrib_html)
+    date_counts = {}
+    for tid, txt in tooltips:
+        dt = id_to_date.get(tid)
+        if not dt:
+            continue
+        m = re.match(r"(\d+)\s+contribution", txt.strip())
+        date_counts[dt] = int(m.group(1)) if m else 0
+
+    dedup = {d: int(lvl) for d, lvl in cells}
+    days = [(d, dedup[d], date_counts.get(d, 0)) for d in sorted(dedup.keys())]
+
+    total_hdr = None
+    m_tot = re.search(r"([\d,]+)\s+contributions\s+in\s+the\s+last\s+year", contrib_html, re.I)
+    if m_tot:
+        total_hdr = int(m_tot.group(1).replace(",", ""))
+    return build_contrib_info(days, total_hdr)
+
+
+def save_contrib_snapshot(contrib_info):
+    payload = {
+        "total": contrib_info["total"],
+        "days": contrib_info["days"],
+    }
+    CONTRIB_CACHE_PATH.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def load_contrib_snapshot():
+    raw = json.loads(CONTRIB_CACHE_PATH.read_text(encoding="utf-8"))
+    days = [tuple(x) for x in raw["days"]]
+    return build_contrib_info(days, raw.get("total"))
+
+
 def fmt_short_date(iso_str):
     if not iso_str:
         return ""
@@ -219,7 +401,7 @@ def fmt_short_date(iso_str):
 
 
 # ---------------------------------------------------------------------------
-# Compute dot-matrix portrait from avatar image (saves matrix JSON for CI)
+# Compute 34x34 dot-matrix portrait from avatar image
 # ---------------------------------------------------------------------------
 def build_avatar_matrix(avatar_path=None, size=34):
     if avatar_path and Path(avatar_path).exists():
@@ -227,7 +409,6 @@ def build_avatar_matrix(avatar_path=None, size=34):
             from PIL import Image, ImageEnhance, ImageFilter
             img = Image.open(avatar_path).convert("RGB")
             w, h = img.size
-            # Tight focus crop on head, spiky hair, eyes, earrings & upper collar
             cropped = img.crop((int(w * 0.16), int(h * 0.01), int(w * 0.84), int(h * 0.74)))
             cropped = cropped.filter(ImageFilter.UnsharpMask(radius=2, percent=165, threshold=3))
             cropped = ImageEnhance.Contrast(cropped).enhance(1.32)
@@ -247,13 +428,11 @@ def build_avatar_matrix(avatar_path=None, size=34):
                         ell = (nx / 0.74) ** 2 + ((ny + 0.08) / 0.85) ** 2
                     else:
                         ell = (nx / 0.90) ** 2 + ((ny - 0.18) / 0.86) ** 2
-
                     if ell > 1.02:
                         row.append(0)
                         continue
 
-                    mx = max(r, g, b)
-                    mn = min(r, g, b)
+                    mx, mn = max(r, g, b), min(r, g, b)
                     sat = (mx - mn) / (mx + 1.0)
                     lum = (0.35 * r + 0.45 * g + 0.20 * b) / 255.0
 
@@ -266,8 +445,6 @@ def build_avatar_matrix(avatar_path=None, size=34):
 
                     red_boost = max(0.0, (r - b) / 255.0)
                     val = lum * 0.76 + red_boost * 0.44
-
-                    # Gently highlight face & eyes while keeping outer shoulders subordinate
                     if core_face < 0.85:
                         val += 0.10 * (1.0 - core_face / 0.85)
                     elif ny > 0.32 and abs(nx) > 0.30:
@@ -276,8 +453,7 @@ def build_avatar_matrix(avatar_path=None, size=34):
                     if ell < 0.76:
                         val = max(val, 0.19)
                     else:
-                        fade = max(0.0, 1.0 - (ell - 0.76) / 0.26)
-                        val *= fade
+                        val *= max(0.0, 1.0 - (ell - 0.76) / 0.26)
 
                     if val < 0.12:
                         lvl = 0
@@ -295,20 +471,22 @@ def build_avatar_matrix(avatar_path=None, size=34):
                 matrix.append(row)
 
             AVATAR_MATRIX_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with open(AVATAR_MATRIX_PATH, "w", encoding="utf-8") as f:
-                json.dump(matrix, f)
+            AVATAR_MATRIX_PATH.write_text(json.dumps(matrix), encoding="utf-8")
             return matrix
         except Exception as e:
             print("Avatar matrix generation skipped:", e)
 
     if AVATAR_MATRIX_PATH.exists():
-        with open(AVATAR_MATRIX_PATH, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(AVATAR_MATRIX_PATH.read_text(encoding="utf-8"))
     return [[0] * size for _ in range(size)]
 
 
 # ---------------------------------------------------------------------------
-# 1. HERO SVG (880 x 256)
+# 1. ANIMATED HERO SVG (880 x 262)
+#    - Scanning cyber beam over 34x34 dot-matrix portrait
+#    - Floating + neon wave LED "ILHAM" wordmark with soft crimson glow
+#    - Live 3-line typing terminal animation (type -> pause -> erase -> next)
+#    - Sweeping top laser border
 # ---------------------------------------------------------------------------
 def generate_hero_svg(data, avatar_matrix):
     public_repos = data["user"].get("public_repos", 28)
@@ -322,125 +500,260 @@ def generate_hero_svg(data, avatar_matrix):
         5: "#ff564c",
     }
 
-    # Portrait pixels (left block: 34x34 -> x=28..232, y=25..229)
     portrait_rects = []
     n_grid = len(avatar_matrix) or 34
     cell = 204.0 / n_grid
     dot = round(cell * 0.78, 2)
-    ox, oy = 28.0, 25.0
+    ox, oy = 28.0, 28.0
     for r_idx, row in enumerate(avatar_matrix):
         for c_idx, lvl in enumerate(row):
             if lvl == 0:
                 continue
             x = ox + c_idx * cell
             y = oy + r_idx * cell
-            cls = ' class="led-hi"' if lvl == 5 and (r_idx + c_idx) % 3 == 0 else ""
-            portrait_rects.append(
-                f'<rect x="{x:.1f}" y="{y:.1f}" width="{dot}" height="{dot}" rx="1.1" fill="{palette[lvl]}"{cls} />'
-            )
+            if lvl == 5:
+                delay = ((r_idx * 3 + c_idx) % 10) * 0.28
+                portrait_rects.append(
+                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{dot}" height="{dot}" rx="1.1" '
+                    f'fill="{palette[lvl]}" class="px-spark" style="animation-delay:{delay:.2f}s" />'
+                )
+            else:
+                portrait_rects.append(
+                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{dot}" height="{dot}" rx="1.1" fill="{palette[lvl]}" />'
+                )
 
-    # Pixel-block wordmark "ILHAM"
+    # Animated LED Pixel-Block Wordmark "ILHAM"
+    # Each letter is grouped so it bobs smoothly in a harmonic wave,
+    # while individual lit LEDs ripple left-to-right with a bright neon flare!
     word = "ILHAM"
-    word_rects = []
     wx_start = 286.0
     wy_start = 36.0
     step = 15.2
     sq = 12.2
-    row_colors = ["#ff4942", "#f63732", "#e82b27", "#dc2626", "#c81e22", "#b3191d", "#9a151a"]
+    row_colors = ["#ff4b45", "#f63732", "#e82b27", "#dc2626", "#c81e22", "#b3191d", "#9a151a"]
 
+    letter_groups = []
+    glow_rects = []
     cur_col = 0
-    for ch in word:
+    for l_idx, ch in enumerate(word):
         glyph = PIXEL_FONT[ch]
         w_cols = len(glyph[0])
+        g_rects = []
         for ry, line in enumerate(glyph):
             for rx, bit in enumerate(line):
                 x = wx_start + (cur_col + rx) * step
                 y = wy_start + ry * step
                 if bit == "1":
                     col = row_colors[ry]
-                    cls = ' class="led-pulse"' if ry in (0, 1) and (cur_col + rx) % 4 == 0 else ""
-                    word_rects.append(
-                        f'<rect x="{x:.1f}" y="{y:.1f}" width="{sq}" height="{sq}" rx="2.6" fill="{col}"{cls} />'
+                    wave_delay = (cur_col + rx) * 0.08 + ry * 0.04
+                    g_rects.append(
+                        f'<rect x="{x:.1f}" y="{y:.1f}" width="{sq}" height="{sq}" rx="2.6" '
+                        f'fill="{col}" class="led-lit" style="animation-delay:{wave_delay:.2f}s" />'
+                    )
+                    glow_rects.append(
+                        f'<rect x="{x:.1f}" y="{y:.1f}" width="{sq}" height="{sq}" rx="2.6" fill="#ff3b30" />'
                     )
                 else:
-                    word_rects.append(
+                    g_rects.append(
                         f'<rect x="{x:.1f}" y="{y:.1f}" width="{sq}" height="{sq}" rx="2.6" fill="#141117" />'
                     )
+        float_delay = l_idx * 0.24
+        letter_groups.append(
+            f'<g class="letter-float" style="animation-delay:{float_delay:.2f}s">{"".join(g_rects)}</g>'
+        )
         cur_col += w_cols + 1
 
-    # Blinking cursor block at end of ILHAM bottom row
-    cursor_x = wx_start + (cur_col) * step
+    cursor_x = wx_start + cur_col * step
     cursor_y = wy_start + 6 * step
 
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="256" viewBox="0 0 880 256" fill="none">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="262" viewBox="0 0 880 262" fill="none">
   <defs>
-    <radialGradient id="heroGlow" cx="68%" cy="34%" r="58%">
-      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.16" />
-      <stop offset="55%" stop-color="#7f1d1d" stop-opacity="0.05" />
+    <radialGradient id="heroGlow" cx="68%" cy="32%" r="58%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.18" />
+      <stop offset="55%" stop-color="#7f1d1d" stop-opacity="0.06" />
       <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0" />
     </radialGradient>
     <radialGradient id="avatarGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.15" />
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.18" />
       <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0" />
     </radialGradient>
+    <linearGradient id="scanBeam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff4b45" stop-opacity="0" />
+      <stop offset="50%" stop-color="#ff4b45" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#ff4b45" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="topLaser" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0" />
+      <stop offset="50%" stop-color="#ff5c57" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+    </linearGradient>
+    <filter id="neonBlur" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="5.5" />
+    </filter>
+    <clipPath id="portraitClip">
+      <rect x="24" y="24" width="212" height="212" rx="12" />
+    </clipPath>
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="878" height="260" rx="14" />
+    </clipPath>
+    <clipPath id="typeClip">
+      <rect x="308" y="184" width="0" height="24">
+        <animate attributeName="width" values="0;316;316;0;0" keyTimes="0;0.42;0.82;0.96;1" dur="4s" repeatCount="indefinite" />
+      </rect>
+    </clipPath>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
       .sans {{ font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }}
-      .led-pulse {{ animation: ledBreath 3.6s ease-in-out infinite; }}
-      .led-hi {{ animation: ledBreath 4.2s ease-in-out infinite; }}
-      .cursor {{ animation: blink 1.15s steps(2, start) infinite; }}
-      .status-dot {{ animation: statusPulse 2.6s ease-in-out infinite; }}
-      @keyframes ledBreath {{
+
+      .letter-float {{
+        animation: letterWave 3.2s ease-in-out infinite;
+      }}
+      .led-lit {{
+        animation: ledShimmer 3.0s ease-in-out infinite;
+      }}
+      .neon-halo {{
+        animation: haloPulse 3.2s ease-in-out infinite;
+      }}
+      .px-spark {{
+        animation: sparkPulse 2.8s ease-in-out infinite;
+      }}
+      .scanline {{
+        animation: portraitScan 4.2s ease-in-out infinite;
+      }}
+      .laser-bar {{
+        animation: laserSweep 4.8s linear infinite;
+      }}
+      .cursor {{
+        animation: blink 1.05s steps(2, start) infinite;
+      }}
+      .status-dot {{
+        animation: statusPulse 2.2s ease-in-out infinite;
+      }}
+
+      /* Live 3-line terminal typing ticker (12s total cycle = 4s per line) */
+      .term-line-1 {{ opacity: 1; animation: showLine1 12s linear infinite; }}
+      .term-line-2 {{ opacity: 0; animation: showLine2 12s linear infinite; }}
+      .term-line-3 {{ opacity: 0; animation: showLine3 12s linear infinite; }}
+
+      @keyframes letterWave {{
+        0%, 100% {{ transform: translateY(0px); }}
+        50% {{ transform: translateY(-4px); }}
+      }}
+      @keyframes ledShimmer {{
+        0%, 100% {{ opacity: 0.86; filter: brightness(1); }}
+        25% {{ opacity: 1; fill: #ff7a72; }}
+        50% {{ opacity: 0.92; }}
+      }}
+      @keyframes haloPulse {{
+        0%, 100% {{ opacity: 0.22; }}
+        50% {{ opacity: 0.44; }}
+      }}
+      @keyframes sparkPulse {{
         0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.72; }}
+        50% {{ opacity: 0.45; }}
+      }}
+      @keyframes portraitScan {{
+        0% {{ transform: translateY(-32px); opacity: 0; }}
+        12% {{ opacity: 1; }}
+        88% {{ opacity: 1; }}
+        100% {{ transform: translateY(224px); opacity: 0; }}
+      }}
+      @keyframes laserSweep {{
+        0% {{ transform: translateX(-260px); }}
+        100% {{ transform: translateX(920px); }}
       }}
       @keyframes blink {{
         0%, 49% {{ opacity: 1; }}
-        50%, 100% {{ opacity: 0.12; }}
+        50%, 100% {{ opacity: 0.1; }}
       }}
       @keyframes statusPulse {{
         0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.35; }}
+        50% {{ opacity: 0.3; }}
+      }}
+
+      @keyframes showLine1 {{
+        0%, 32.5% {{ opacity: 1; }}
+        33.3%, 100% {{ opacity: 0; }}
+      }}
+      @keyframes showLine2 {{
+        0%, 33.2% {{ opacity: 0; }}
+        33.4%, 65.8% {{ opacity: 1; }}
+        66.6%, 100% {{ opacity: 0; }}
+      }}
+      @keyframes showLine3 {{
+        0%, 66.5% {{ opacity: 0; }}
+        66.7%, 99.2% {{ opacity: 1; }}
+        100% {{ opacity: 0; }}
       }}
     </style>
   </defs>
 
-  <rect x="1" y="1" width="878" height="254" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
-  <rect x="1" y="1" width="878" height="254" rx="14" fill="url(#heroGlow)" />
-  <circle cx="134" cy="128" r="108" fill="url(#avatarGlow)" />
+  <rect x="1" y="1" width="878" height="260" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
+  <rect x="1" y="1" width="878" height="260" rx="14" fill="url(#heroGlow)" />
 
-  <!-- Subtle divider between avatar matrix and wordmark -->
-  <line x1="258" y1="28" x2="258" y2="228" stroke="#1b1b24" stroke-width="1" />
-
-  <!-- Dot-matrix portrait sampled from @IlhamInsight avatar -->
-  <g id="avatar-matrix">
-    {"".join(portrait_rects)}
+  <!-- Sweeping neon top border laser -->
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="1" width="240" height="2.4" fill="url(#topLaser)" class="laser-bar" />
   </g>
 
-  <!-- LED Pixel-Block Wordmark: ILHAM -->
+  <circle cx="134" cy="131" r="108" fill="url(#avatarGlow)" />
+  <line x1="258" y1="28" x2="258" y2="234" stroke="#1b1b24" stroke-width="1" />
+
+  <!-- Dot-matrix portrait + animated cyber scanline -->
+  <g clip-path="url(#portraitClip)">
+    <g id="avatar-matrix">{"".join(portrait_rects)}</g>
+    <rect x="24" y="24" width="212" height="24" fill="url(#scanBeam)" class="scanline" />
+  </g>
+
+  <!-- Soft neon glow halo behind ILHAM -->
+  <g filter="url(#neonBlur)" class="neon-halo">
+    {"".join(glow_rects)}
+  </g>
+
+  <!-- Floating + shimmering LED Pixel-Block Wordmark: ILHAM -->
   <g id="wordmark">
-    {"".join(word_rects)}
-    <rect x="{cursor_x:.1f}" y="{cursor_y:.1f}" width="{sq}" height="{sq}" rx="2.6" fill="#ff4b45" class="cursor" />
+    {"".join(letter_groups)}
+    <rect x="{cursor_x:.1f}" y="{cursor_y:.1f}" width="{sq}" height="{sq}" rx="2.6" fill="#ff564c" class="cursor" />
   </g>
 
-  <!-- Role & Focus -->
+  <!-- Primary Role Title -->
   <text x="286" y="174" class="sans" fill="#f4f4f5" font-size="16" font-weight="600" letter-spacing="0.2">
     Backend Developer &amp; Home Server Administrator
   </text>
-  <text x="286" y="198" class="mono" fill="#9ca3af" font-size="12">
-    Python &amp; PHP systems · Dockerized ML services · Ubuntu Linux ops
-  </text>
+
+  <!-- Live Animated Typing Terminal Line (3 rotating factual messages, seamless transparent clip) -->
+  <g>
+    <text x="286" y="201" class="mono" fill="#ef4444" font-size="12.5" font-weight="700">$&gt;</text>
+    <g clip-path="url(#typeClip)">
+      <g class="term-line-1">
+        <text x="308" y="201" class="mono" fill="#e4e4e7" font-size="12.2">Building Python &amp; PHP backend systems</text>
+      </g>
+      <g class="term-line-2">
+        <text x="308" y="201" class="mono" fill="#e4e4e7" font-size="12.2">Deploying Dockerized ML &amp; search engines</text>
+      </g>
+      <g class="term-line-3">
+        <text x="308" y="201" class="mono" fill="#e4e4e7" font-size="12.2">Managing Ubuntu home servers &amp; Nginx ops</text>
+      </g>
+    </g>
+    <!-- Synchronized gliding crimson block caret -->
+    <rect x="308" y="190" width="7" height="14" rx="1.5" fill="#ff4b45" class="cursor">
+      <animate attributeName="x" values="308;624;624;308;308" keyTimes="0;0.42;0.82;0.96;1" dur="4s" repeatCount="indefinite" />
+    </rect>
+  </g>
 
   <!-- Bottom Meta Bar -->
-  <rect x="286" y="216" width="8" height="8" rx="1.8" fill="#ef4444" class="status-dot" />
-  <text x="302" y="224" class="mono" font-size="11.5"><tspan fill="#d4d4d8">Muhammad Ilham</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">@IlhamInsight</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">{public_repos} public repos</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">Indonesia</tspan></text>
+  <rect x="286" y="222" width="8" height="8" rx="1.8" fill="#ef4444" class="status-dot" />
+  <text x="302" y="230" class="mono" font-size="11.5"><tspan fill="#d4d4d8">Muhammad Ilham</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">@IlhamInsight</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">{public_repos} public repos</tspan><tspan fill="#52525b">  ·  </tspan><tspan fill="#a1a1aa">Indonesia</tspan></text>
 </svg>
 '''
     (ASSETS_DIR / "hero.svg").write_text(svg, encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
-# 2. ABOUT GIT LOG --GRAPH SVG (880 x 284)
+# 2. ANIMATED ABOUT GIT LOG --GRAPH SVG (880 x 284)
+#    - Live glowing commit signal packet travelling upward along git rail
+#    - Expanding sonar ring on HEAD -> main
+#    - Subtle live row highlight sweep
 # ---------------------------------------------------------------------------
 def generate_about_svg():
     entries = [
@@ -460,22 +773,27 @@ def generate_about_svg():
     for i, (sha, is_head, msg, dt) in enumerate(entries):
         y = start_y + i * gap_y
         msg_esc = html_mod.escape(msg)
+        row_delay = i * 0.45
         if is_head:
             node = (
-                f'<circle cx="42" cy="{y - 4}" r="6.2" fill="#0b0b0f" stroke="#ff453a" stroke-width="2" class="head-ring" />'
-                f'<circle cx="42" cy="{y - 4}" r="2.6" fill="#ff453a" />'
+                f'<circle cx="42" cy="{y - 4}" r="6" fill="none" stroke="#ff4b45" stroke-width="1.5" class="sonar" />'
+                f'<circle cx="42" cy="{y - 4}" r="6.2" fill="#0b0b0f" stroke="#ff453a" stroke-width="2" />'
+                f'<circle cx="42" cy="{y - 4}" r="2.8" fill="#ff5c57" />'
             )
             line_text = (
-                f'<text x="64" y="{y}" class="mono" font-size="12.5">'
+                f'<text x="64" y="{y}" class="mono row-glow" style="animation-delay:{row_delay:.2f}s" font-size="12.5">'
                 f'<tspan fill="#ef4444" font-weight="600">{sha}</tspan>'
                 f'<tspan fill="#ff5c57" font-weight="600"> (HEAD -&gt; main)</tspan>'
                 f'<tspan fill="#f4f4f5"> {msg_esc}</tspan>'
                 f'</text>'
             )
         else:
-            node = f'<circle cx="42" cy="{y - 4}" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" />'
+            node = (
+                f'<circle cx="42" cy="{y - 4}" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" '
+                f'class="node-pulse" style="animation-delay:{(len(entries)-1-i)*0.55:.2f}s" />'
+            )
             line_text = (
-                f'<text x="64" y="{y}" class="mono" font-size="12.5">'
+                f'<text x="64" y="{y}" class="mono row-glow" style="animation-delay:{row_delay:.2f}s" font-size="12.5">'
                 f'<tspan fill="#b91c1c" font-weight="600">{sha}</tspan>'
                 f'<tspan fill="#d4d4d8"> {msg_esc}</tspan>'
                 f'</text>'
@@ -486,29 +804,61 @@ def generate_about_svg():
         )
         rows.append(node + line_text + date_text)
 
+    travel = end_y - start_y
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="284" viewBox="0 0 880 284" fill="none">
   <defs>
+    <filter id="dotGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.5" result="b" />
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .head-ring {{ animation: headPulse 2.8s ease-in-out infinite; }}
-      @keyframes headPulse {{
-        0%, 100% {{ stroke-opacity: 1; }}
-        50% {{ stroke-opacity: 0.4; }}
+      .sonar {{
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: sonarRing 2.6s ease-out infinite;
+      }}
+      .packet {{
+        animation: railClimb 3.4s ease-in-out infinite;
+      }}
+      .node-pulse {{
+        animation: nodeLit 3.4s ease-in-out infinite;
+      }}
+      .row-glow {{
+        animation: rowFade 5.4s ease-in-out infinite;
+      }}
+      @keyframes sonarRing {{
+        0% {{ transform: scale(1); opacity: 0.85; }}
+        100% {{ transform: scale(2.4); opacity: 0; }}
+      }}
+      @keyframes railClimb {{
+        0% {{ transform: translateY(0px); opacity: 0; }}
+        12% {{ opacity: 1; }}
+        88% {{ opacity: 1; }}
+        100% {{ transform: translateY(-{travel}px); opacity: 0; }}
+      }}
+      @keyframes nodeLit {{
+        0%, 100% {{ fill: #b91c1c; }}
+        30% {{ fill: #ff5c57; }}
+      }}
+      @keyframes rowFade {{
+        0%, 100% {{ opacity: 0.86; }}
+        25% {{ opacity: 1; }}
       }}
     </style>
   </defs>
 
   <rect x="1" y="1" width="878" height="282" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
 
-  <!-- Section Header -->
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">about</text>
   <text x="96" y="30" class="mono" fill="#6b7280" font-size="12">git log --graph --oneline</text>
   <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">verified commits</text>
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Vertical Git Rail -->
+  <!-- Vertical Git Rail + Live Climbing Data Packet -->
   <line x1="42" y1="{start_y - 4}" x2="42" y2="{end_y - 4}" stroke="#7f1d1d" stroke-width="2" />
+  <circle cx="42" cy="{end_y - 4}" r="3.4" fill="#ff7a72" filter="url(#dotGlow)" class="packet" />
 
   {"".join(rows)}
 </svg>
@@ -517,10 +867,12 @@ def generate_about_svg():
 
 
 # ---------------------------------------------------------------------------
-# 3. STACK SVG (880 x 186) — 10 real tools, zero Java
+# 3. ANIMATED STACK SVG (880 x 192)
+#    - Cascading floating wave across all 10 tech cards
+#    - Brand top-accent flare in sync with wave
+#    - Blinking terminal cursor on command header
 # ---------------------------------------------------------------------------
 def generate_stack_svg():
-    # Crisp 24x24 vector icons centered inside each 76x98 card
     items = [
         ("Python", "#FFD43B",
          '<g transform="translate(0,0) scale(1.16)">'
@@ -589,35 +941,60 @@ def generate_stack_svg():
     card_h = 98
     gap = 8
     start_x = 24
-    y = 66
+    y = 70
 
     for idx, (label, accent, icon_svg) in enumerate(items):
         x = start_x + idx * (card_w + gap)
         ix = x + (card_w - 28) / 2
         iy = y + 20
+        delay = idx * 0.22
         cards.append(
-            f'<g>'
+            f'<g class="tile-wave" style="animation-delay:{delay:.2f}s">'
             f'<rect x="{x}" y="{y}" width="{card_w}" height="{card_h}" rx="10" fill="#121218" stroke="#22222c" stroke-width="1" />'
-            f'<line x1="{x + 18}" y1="{y + 1}" x2="{x + card_w - 18}" y2="{y + 1}" stroke="{accent}" stroke-opacity="0.45" stroke-width="1.5" />'
+            f'<line x1="{x + 14}" y1="{y + 1.5}" x2="{x + card_w - 14}" y2="{y + 1.5}" stroke="{accent}" stroke-width="2" class="accent-bar" style="animation-delay:{delay:.2f}s" />'
             f'<g transform="translate({ix:.1f},{iy:.1f})">{icon_svg}</g>'
             f'<text x="{x + card_w / 2:.1f}" y="{y + 78}" text-anchor="middle" class="mono" fill="#d4d4d8" font-size="10.5">{label}</text>'
             f'</g>'
         )
 
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="186" viewBox="0 0 880 186" fill="none">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="192" viewBox="0 0 880 192" fill="none">
   <defs>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
+      .tile-wave {{
+        animation: tileFloat 3.6s ease-in-out infinite;
+      }}
+      .accent-bar {{
+        animation: barFlare 3.6s ease-in-out infinite;
+      }}
+      .cmd-cur {{
+        animation: blink 1.1s steps(2, start) infinite;
+      }}
+      @keyframes tileFloat {{
+        0%, 100% {{ transform: translateY(0px); }}
+        28% {{ transform: translateY(-5px); }}
+        58% {{ transform: translateY(0px); }}
+      }}
+      @keyframes barFlare {{
+        0%, 100% {{ stroke-opacity: 0.35; }}
+        28% {{ stroke-opacity: 1; }}
+        58% {{ stroke-opacity: 0.35; }}
+      }}
+      @keyframes blink {{
+        0%, 49% {{ opacity: 1; }}
+        50%, 100% {{ opacity: 0.1; }}
+      }}
     </style>
   </defs>
 
-  <rect x="1" y="1" width="878" height="184" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
+  <rect x="1" y="1" width="878" height="190" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
 
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">stack</text>
   <text x="96" y="30" class="mono" fill="#6b7280" font-size="12">ls ~/stack | wc -l</text>
   <text x="234" y="30" class="mono" fill="#a1a1aa" font-size="12" font-weight="600">{len(items)}</text>
-  <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">backend · docker · linux</text>
+  <rect x="254" y="20" width="6.5" height="12" rx="1.2" fill="#ef4444" class="cmd-cur" />
+  <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">languages · frameworks · infra</text>
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
   {"".join(cards)}
@@ -627,7 +1004,9 @@ def generate_stack_svg():
 
 
 # ---------------------------------------------------------------------------
-# 4. STATS + LANGUAGES WAFFLE SVG (880 x 262)
+# 4. ANIMATED STATS + LANGUAGES WAFFLE SVG (880 x 264)
+#    - Left: Equalizer-style pulsing stacked crimson pixel bars
+#    - Right: 10x10 diagonal-ripple code language matrix (NO Docker, NO Java!)
 # ---------------------------------------------------------------------------
 def generate_stats_languages_svg(data, contrib_info):
     user = data["user"]
@@ -638,7 +1017,6 @@ def generate_stats_languages_svg(data, contrib_info):
     prs = data.get("prs_count") or 0
     followers = user.get("followers", 0)
 
-    # Pick 5 meaningful real metrics (switch followers -> stars once stars > followers)
     if total_stars > followers:
         metrics = [
             ("contribs", contribs),
@@ -661,22 +1039,20 @@ def generate_stats_languages_svg(data, contrib_info):
     bar_w = 50
     block_h = 8.5
     block_gap = 2.8
-    base_y = 212
+    base_y = 214
     bar_xs = [36, 114, 192, 270, 348]
 
-    # Bottom-to-top crimson block shade progression
     block_shades = [
         "#580f14", "#6b1217", "#7f161b", "#921a1e",
         "#a61d22", "#b92025", "#cc2429", "#dc2626",
-        "#e82f2c", "#f23833", "#fa423c", "#ff4f49",
+        "#e82f2c", "#f23833", "#fa423c", "#ff524b",
     ]
 
     bar_elems = []
-    for (label, val), bx in zip(metrics, bar_xs):
+    for col_idx, ((label, val), bx) in enumerate(zip(metrics, bar_xs)):
         if val <= 0:
             n_blocks = 1
         else:
-            # Blended log/linear scale for clear, honest proportional step-downs
             log_ratio = math.log1p(val) / math.log1p(max_val)
             lin_ratio = val / max_val
             ratio = 0.50 * log_ratio + 0.50 * lin_ratio
@@ -690,36 +1066,34 @@ def generate_stats_languages_svg(data, contrib_info):
             by = base_y - (b + 1) * (block_h + block_gap)
             shade_idx = min(len(block_shades) - 1, int(b * (len(block_shades) - 1) / max(1, n_blocks - 1)))
             fill = block_shades[shade_idx] if val > 0 else "#1c1c24"
+            eq_delay = col_idx * 0.25 + b * 0.11
+            cls = "eq-cap" if b == n_blocks - 1 else "eq-blk"
             bar_elems.append(
-                f'<rect x="{bx}" y="{by:.1f}" width="{bar_w}" height="{block_h}" rx="2" fill="{fill}" />'
+                f'<rect x="{bx}" y="{by:.1f}" width="{bar_w}" height="{block_h}" rx="2" '
+                f'fill="{fill}" class="{cls}" style="animation-delay:{eq_delay:.2f}s" />'
             )
         bar_elems.append(
-            f'<text x="{bx + bar_w / 2:.1f}" y="234" text-anchor="middle" class="mono" fill="#8b949e" font-size="11">{label}</text>'
+            f'<text x="{bx + bar_w / 2:.1f}" y="236" text-anchor="middle" class="mono" fill="#8b949e" font-size="11">{label}</text>'
         )
 
-    # Compute source-code languages cleanly (exclude generated Jupyter JSON, Java, Hack, and JupyterBook generated HTML)
+    # Strictly REAL programming & web languages (NO Dockerfile, NO Shell, NO Java, NO Jupyter JSON)
     raw = {}
     for rname, ldict in data.get("repo_languages", {}).items():
         if not isinstance(ldict, dict):
             continue
         for k, v in ldict.items():
-            if k in ("_error", "Jupyter Notebook", "Java", "Hack"):
+            if k in EXCLUDED_LANGUAGES:
                 continue
+            # Exclude auto-generated JupyterBook HTML build artifacts in proyek_sain_data
             if rname == "proyek_sain_data" and k == "HTML":
                 continue
-            if k in ("HTML", "CSS"):
-                raw["HTML / CSS"] = raw.get("HTML / CSS", 0) + v
-            elif k in ("Dockerfile", "Shell", "PowerShell"):
-                raw["Docker / Sh"] = raw.get("Docker / Sh", 0) + v
-            else:
-                raw[k] = raw.get(k, 0) + v
+            raw[k] = raw.get(k, 0) + v
 
     tot_bytes = sum(raw.values()) or 1
     sorted_langs = sorted(raw.items(), key=lambda x: -x[1])[:6]
 
-    waffle_palette = ["#ef4444", "#b91c1c", "#7f1d1d", "#e4e4e7", "#71717a", "#3f3f46"]
+    waffle_palette = ["#ff3b30", "#cc2429", "#8a181e", "#e4e4e7", "#9ca3af", "#52525b"]
 
-    # Allocate exactly 100 waffle cells (10x10 grid)
     exact_cells = [(name, val / tot_bytes * 100.0) for name, val in sorted_langs]
     int_cells = [max(1, int(math.floor(pct))) for _, pct in exact_cells]
     diff = 100 - sum(int_cells)
@@ -743,7 +1117,6 @@ def generate_stats_languages_svg(data, contrib_info):
         cell_colors.extend([waffle_palette[i % len(waffle_palette)]] * cnt)
     cell_colors = cell_colors[:100]
 
-    # Draw 10x10 waffle grid inside right card (x=472..638, y=72..238)
     waffle_rects = []
     wx0, wy0 = 474, 72
     w_sq = 13.5
@@ -753,11 +1126,12 @@ def generate_stats_languages_svg(data, contrib_info):
         c = idx % 10
         rx = wx0 + c * w_step
         ry = wy0 + r * w_step
+        delay = (r + c) * 0.08
         waffle_rects.append(
-            f'<rect x="{rx:.1f}" y="{ry:.1f}" width="{w_sq}" height="{w_sq}" rx="2.4" fill="{col}" />'
+            f'<rect x="{rx:.1f}" y="{ry:.1f}" width="{w_sq}" height="{w_sq}" rx="2.4" '
+            f'fill="{col}" class="wf-cell" style="animation-delay:{delay:.2f}s" />'
         )
 
-    # Legend on right of waffle grid
     legend_elems = []
     lx = 660
     ly0 = 86
@@ -766,20 +1140,49 @@ def generate_stats_languages_svg(data, contrib_info):
         ly = ly0 + i * l_gap
         col = waffle_palette[i % len(waffle_palette)]
         legend_elems.append(
-            f'<rect x="{lx}" y="{ly - 9}" width="10" height="10" rx="2" fill="{col}" />'
+            f'<rect x="{lx}" y="{ly - 9}" width="10" height="10" rx="2" fill="{col}" class="leg-dot" style="animation-delay:{i*0.3:.2f}s" />'
             f'<text x="{lx + 18}" y="{ly}" class="mono" fill="#e4e4e7" font-size="11.5">{html_mod.escape(name)}</text>'
             f'<text x="854" y="{ly}" text-anchor="end" class="mono" fill="#8b949e" font-size="11.5">{pct:.1f}%</text>'
         )
 
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="262" viewBox="0 0 880 262" fill="none">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="264" viewBox="0 0 880 264" fill="none">
   <defs>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
+      .eq-blk {{
+        animation: eqWave 2.8s ease-in-out infinite;
+      }}
+      .eq-cap {{
+        animation: eqCapGlow 2.8s ease-in-out infinite;
+      }}
+      .wf-cell {{
+        animation: waffleRipple 3.2s ease-in-out infinite;
+      }}
+      .leg-dot {{
+        animation: dotPulse 3.2s ease-in-out infinite;
+      }}
+      @keyframes eqWave {{
+        0%, 100% {{ opacity: 0.78; }}
+        45% {{ opacity: 1; }}
+      }}
+      @keyframes eqCapGlow {{
+        0%, 100% {{ opacity: 0.85; transform: translateY(0px); }}
+        45% {{ opacity: 1; transform: translateY(-2px); }}
+      }}
+      @keyframes waffleRipple {{
+        0%, 100% {{ opacity: 0.72; }}
+        30% {{ opacity: 1; }}
+        65% {{ opacity: 0.82; }}
+      }}
+      @keyframes dotPulse {{
+        0%, 100% {{ opacity: 0.75; }}
+        50% {{ opacity: 1; }}
+      }}
     </style>
   </defs>
 
   <!-- Left Card: Stats -->
-  <rect x="1" y="1" width="430" height="260" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
+  <rect x="1" y="1" width="430" height="262" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">stats</text>
   <text x="408" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">live github metrics</text>
@@ -787,10 +1190,10 @@ def generate_stats_languages_svg(data, contrib_info):
   {"".join(bar_elems)}
 
   <!-- Right Card: Languages Waffle -->
-  <rect x="449" y="1" width="430" height="260" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
+  <rect x="449" y="1" width="430" height="262" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
   <rect x="472" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="490" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">languages</text>
-  <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">10x10 code matrix</text>
+  <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">programming languages</text>
   <line x1="472" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
   {"".join(waffle_rects)}
   {"".join(legend_elems)}
@@ -800,7 +1203,9 @@ def generate_stats_languages_svg(data, contrib_info):
 
 
 # ---------------------------------------------------------------------------
-# 5. STREAK & 52-WEEK CONTRIBUTION HEATMAP SVG (880 x 204)
+# 5. ANIMATED STREAK & 52-WEEK CONTRIBUTION HEATMAP SVG (880 x 204)
+#    - Horizontal crimson wave sweeping active cells across 52 weeks
+#    - Pulsing streak highlight aura & live counter glow
 # ---------------------------------------------------------------------------
 def generate_streak_svg(contrib_info):
     days = contrib_info["days"]
@@ -812,8 +1217,6 @@ def generate_streak_svg(contrib_info):
     long_dates = contrib_info["longest_dates"]
     curr_dates = contrib_info["current_dates"]
 
-    # Organize days into Sunday-first columns (matching GitHub's calendar grid)
-    # Python weekday(): Mon=0..Sun=6 -> GitHub row: Sun=0, Mon=1..Sat=6
     weeks = []
     cur_week = [None] * 7
     for d_str, lvl, cnt in days:
@@ -825,8 +1228,6 @@ def generate_streak_svg(contrib_info):
         cur_week[gh_row] = (d_str, lvl, cnt, dt)
     if any(cur_week):
         weeks.append(cur_week)
-
-    # Keep last 53 weeks max
     weeks = weeks[-53:]
 
     lvl_colors = {
@@ -847,7 +1248,6 @@ def generate_streak_svg(contrib_info):
     cells_svg = []
     for w_idx, week in enumerate(weeks):
         wx = ox + w_idx * step
-        # Month header when first day of month appears in week (avoid crowding col 0)
         for item in week:
             if item is not None:
                 dt = item[3]
@@ -863,16 +1263,26 @@ def generate_streak_svg(contrib_info):
             d_str, lvl, cnt, _ = item
             wy = oy + r_idx * step
             fill = lvl_colors.get(lvl, "#16161e")
-            stroke = ""
-            cls = ""
             if d_str in long_dates:
-                stroke = ' stroke="#fca5a5" stroke-width="0.9"'
-                cls = ' class="streak-hi"'
+                cells_svg.append(
+                    f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" '
+                    f'fill="{fill}" stroke="#fca5a5" stroke-width="1" class="streak-hi" />'
+                )
             elif d_str in curr_dates:
-                stroke = ' stroke="#ffffff" stroke-width="0.9"'
-            cells_svg.append(
-                f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" fill="{fill}"{stroke}{cls} />'
-            )
+                cells_svg.append(
+                    f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" '
+                    f'fill="{fill}" stroke="#ffffff" stroke-width="1" class="streak-hi" />'
+                )
+            elif lvl > 0:
+                delay = (w_idx % 20) * 0.14 + r_idx * 0.06
+                cells_svg.append(
+                    f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" '
+                    f'fill="{fill}" class="active-cell" style="animation-delay:{delay:.2f}s" />'
+                )
+            else:
+                cells_svg.append(
+                    f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" fill="{fill}" />'
+                )
 
     months_svg = "".join(
         f'<text x="{mx:.1f}" y="70" class="mono" fill="#6b7280" font-size="10">{ml}</text>'
@@ -896,22 +1306,36 @@ def generate_streak_svg(contrib_info):
   <defs>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .streak-hi {{ animation: glowCell 3s ease-in-out infinite; }}
+      .active-cell {{
+        animation: cellShimmer 3.2s ease-in-out infinite;
+      }}
+      .streak-hi {{
+        animation: glowCell 2.2s ease-in-out infinite;
+      }}
+      .total-glow {{
+        animation: numPulse 3s ease-in-out infinite;
+      }}
+      @keyframes cellShimmer {{
+        0%, 100% {{ opacity: 0.72; }}
+        45% {{ opacity: 1; }}
+      }}
       @keyframes glowCell {{
         0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.72; }}
+        50% {{ opacity: 0.55; }}
+      }}
+      @keyframes numPulse {{
+        0%, 100% {{ fill: #ef4444; }}
+        50% {{ fill: #ff6b66; }}
       }}
     </style>
   </defs>
 
   <rect x="1" y="1" width="878" height="202" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
 
-  <!-- Header -->
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">streak</text>
   <text x="104" y="30" class="mono" fill="#6b7280" font-size="12">contribution activity · last 12 months</text>
 
-  <!-- Legend -->
   <text x="746" y="30" class="mono" fill="#6b7280" font-size="10">Less</text>
   <rect x="776" y="21" width="9" height="9" rx="2" fill="#16161e" />
   <rect x="788" y="21" width="9" height="9" rx="2" fill="#4c1217" />
@@ -922,7 +1346,6 @@ def generate_streak_svg(contrib_info):
 
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Weekday Labels -->
   <text x="24" y="99" class="mono" fill="#6b7280" font-size="9.5">Mon</text>
   <text x="24" y="122" class="mono" fill="#6b7280" font-size="9.5">Wed</text>
   <text x="24" y="145" class="mono" fill="#6b7280" font-size="9.5">Fri</text>
@@ -930,10 +1353,9 @@ def generate_streak_svg(contrib_info):
   {months_svg}
   {"".join(cells_svg)}
 
-  <!-- Right Stats Divider & Summary -->
   <line x1="674" y1="62" x2="674" y2="184" stroke="#1b1b24" stroke-width="1" />
 
-  <text x="692" y="88" class="mono" fill="#ef4444" font-size="22" font-weight="700">{total:,}</text>
+  <text x="692" y="88" class="mono total-glow" fill="#ef4444" font-size="22" font-weight="700">{total:,}</text>
   <text x="692" y="103" class="mono" fill="#8b949e" font-size="10.5">contributions this year</text>
 
   <text x="692" y="132" class="mono" fill="#f4f4f5" font-size="15.5" font-weight="700">{curr_s} {curr_unit}</text>
@@ -947,18 +1369,34 @@ def generate_streak_svg(contrib_info):
 
 
 # ---------------------------------------------------------------------------
-# 6. PROJECTS HEADER + 4 CLICKABLE FEATURED PROJECT CARDS
+# 6. ANIMATED PROJECTS HEADER + 4 CLICKABLE FEATURED PROJECT CARDS
+#    - Sweeping crimson laser line across top of each card
+#    - Live pulsing status dot on LIVE / PAGES badges
 # ---------------------------------------------------------------------------
 def generate_projects_svgs():
-    # Header banner (880 x 52)
     header_svg = '''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="46" viewBox="0 0 880 46" fill="none">
   <defs>
+    <linearGradient id="hdrLaser" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0" />
+      <stop offset="50%" stop-color="#ff5c57" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+    </linearGradient>
+    <clipPath id="hdrClip">
+      <rect x="1" y="1" width="878" height="44" rx="12" />
+    </clipPath>
     <style>
       .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
+      .hdr-sweep { animation: sweep 5.2s linear infinite; }
+      .sq-pulse { animation: pulse 2.2s ease-in-out infinite; }
+      @keyframes sweep { 0% { transform: translateX(-220px); } 100% { transform: translateX(920px); } }
+      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
     </style>
   </defs>
   <rect x="1" y="1" width="878" height="44" rx="12" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
-  <rect x="24" y="18" width="10" height="10" rx="2" fill="#ef4444" />
+  <g clip-path="url(#hdrClip)">
+    <rect x="0" y="1" width="200" height="2" fill="url(#hdrLaser)" class="hdr-sweep" />
+  </g>
+  <rect x="24" y="18" width="10" height="10" rx="2" fill="#ef4444" class="sq-pulse" />
   <text x="42" y="27" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">projects</text>
   <text x="122" y="27" class="mono" fill="#6b7280" font-size="12">gh repo list --featured</text>
   <text x="854" y="27" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">click any card to open repo ↗</text>
@@ -976,6 +1414,7 @@ def generate_projects_svgs():
             "Blade · PHP",
             "#FF2D20",
             ["Python", "Docker", "SnapDeploy"],
+            0.0,
         ),
         (
             "project-psd.svg",
@@ -986,6 +1425,7 @@ def generate_projects_svgs():
             "Python",
             "#3776AB",
             ["Jupyter", "Docker", "GitHub Pages"],
+            1.1,
         ),
         (
             "project-rpc.svg",
@@ -996,6 +1436,7 @@ def generate_projects_svgs():
             "Python · JS",
             "#F7DF1E",
             ["Django", "Docker", "Nginx"],
+            2.2,
         ),
         (
             "project-sentinel.svg",
@@ -1006,17 +1447,26 @@ def generate_projects_svgs():
             "Python",
             "#3776AB",
             ["LULC", "GIS", "ML"],
+            3.3,
         ),
     ]
 
-    for fname, repo, badge, line1, line2, lang_lbl, lang_col, tags in projects:
-        badge_bg = "#3b0d11" if badge in ("LIVE", "PAGES") else "#16161f"
-        badge_stroke = "#ef4444" if badge in ("LIVE", "PAGES") else "#2a2a36"
-        badge_txt = "#fca5a5" if badge in ("LIVE", "PAGES") else "#9ca3af"
+    for fname, repo, badge, line1, line2, lang_lbl, lang_col, tags, laser_delay in projects:
+        is_live = badge in ("LIVE", "PAGES")
+        badge_bg = "#3b0d11" if is_live else "#16161f"
+        badge_stroke = "#ef4444" if is_live else "#2a2a36"
+        badge_txt = "#fca5a5" if is_live else "#9ca3af"
+        badge_w = 60 if is_live else 54
+        badge_x = 410 - badge_w
+        live_dot = (
+            f'<circle cx="{badge_x + 11}" cy="29" r="3" fill="#ff5c57" class="beacon" />'
+            if is_live
+            else ""
+        )
+        badge_text_x = badge_x + (36 if is_live else badge_w / 2)
 
         tag_elems = []
         tx = 22
-        # Primary lang dot + label
         tag_elems.append(f'<circle cx="{tx + 4}" cy="112" r="4" fill="{lang_col}" />')
         tag_elems.append(f'<text x="{tx + 14}" y="116" class="mono" fill="#d4d4d8" font-size="10.5">{html_mod.escape(lang_lbl)}</text>')
         tx += 14 + len(lang_lbl) * 6.5 + 14
@@ -1033,28 +1483,50 @@ def generate_projects_svgs():
 
         card_svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="432" height="140" viewBox="0 0 432 140" fill="none">
   <defs>
+    <linearGradient id="cLaser" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0" />
+      <stop offset="50%" stop-color="#ff5c57" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+    </linearGradient>
+    <clipPath id="cClip">
+      <rect x="1" y="1" width="430" height="138" rx="12" />
+    </clipPath>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
       .sans {{ font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }}
+      .card-laser {{
+        animation: cSweep 4.4s linear infinite;
+        animation-delay: {laser_delay:.1f}s;
+      }}
+      .beacon {{
+        animation: bPulse 1.8s ease-in-out infinite;
+      }}
+      @keyframes cSweep {{
+        0% {{ transform: translateX(-160px); }}
+        100% {{ transform: translateX(460px); }}
+      }}
+      @keyframes bPulse {{
+        0%, 100% {{ opacity: 1; }}
+        50% {{ opacity: 0.25; }}
+      }}
     </style>
   </defs>
 
   <rect x="1" y="1" width="430" height="138" rx="12" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
-  <line x1="20" y1="1.5" x2="112" y2="1.5" stroke="#ef4444" stroke-opacity="0.7" stroke-width="2" />
+  <g clip-path="url(#cClip)">
+    <rect x="0" y="1" width="140" height="2" fill="url(#cLaser)" class="card-laser" />
+  </g>
 
-  <!-- Repo Icon + Name -->
   <path d="M22 22h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H22a2 2 0 0 1-2-2V24a2 2 0 0 1 2-2zm1 3v9.5h9V25h-9z" fill="#6b7280" />
   <text x="42" y="34" class="mono" fill="#ff4b45" font-size="14" font-weight="700">{html_mod.escape(repo)}</text>
 
-  <!-- Status Badge -->
-  <rect x="356" y="19" width="54" height="20" rx="10" fill="{badge_bg}" stroke="{badge_stroke}" stroke-width="1" />
-  <text x="383" y="32.5" text-anchor="middle" class="mono" fill="{badge_txt}" font-size="9.5" font-weight="600">{badge}</text>
+  <rect x="{badge_x}" y="19" width="{badge_w}" height="20" rx="10" fill="{badge_bg}" stroke="{badge_stroke}" stroke-width="1" />
+  {live_dot}
+  <text x="{badge_text_x:.1f}" y="32.5" text-anchor="middle" class="mono" fill="{badge_txt}" font-size="9.5" font-weight="600">{badge}</text>
 
-  <!-- Description -->
   <text x="22" y="62" class="sans" fill="#d4d4d8" font-size="12.5">{html_mod.escape(line1)}</text>
   <text x="22" y="81" class="sans" fill="#9ca3af" font-size="12.5">{html_mod.escape(line2)}</text>
 
-  <!-- Footer Language & Tags -->
   {"".join(tag_elems)}
 </svg>
 '''
@@ -1067,24 +1539,39 @@ def generate_projects_svgs():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache-dir", help="Read github_data.json, contributions.html, avatar.png from directory")
-    parser.add_argument("--live", action="store_true", help="Fetch live data from GitHub API")
+    parser.add_argument("--snapshot", action="store_true", help="Generate offline from scripts/github_snapshot.json")
+    parser.add_argument("--live", action="store_true", help="Fetch live data from GitHub API (safe fallback on rate limit)")
     args = parser.parse_args()
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
     if args.live:
         token = os.environ.get("GITHUB_TOKEN")
-        data, contrib_html = fetch_live_data(token)
+        if token:
+            data, contrib_info = fetch_live_graphql(token)
+            save_snapshot(data)
+            save_contrib_snapshot(contrib_info)
+        else:
+            data, contrib_info, full_ok = fetch_live_rest(None)
+            if full_ok:
+                save_snapshot(data)
+            save_contrib_snapshot(contrib_info)
         avatar_matrix = build_avatar_matrix(None)
     elif args.cache_dir:
         cdir = Path(args.cache_dir)
         data = json.loads((cdir / "github_data.json").read_text(encoding="utf-8"))
         contrib_html = (cdir / "contributions.html").read_text(encoding="utf-8")
+        contrib_info = parse_contributions(contrib_html)
+        save_contrib_snapshot(contrib_info)
         avatar_matrix = build_avatar_matrix(cdir / "avatar.png")
+    elif args.snapshot:
+        data = load_snapshot()
+        if not data:
+            raise SystemExit("scripts/github_snapshot.json not found.")
+        contrib_info = load_contrib_snapshot()
+        avatar_matrix = build_avatar_matrix(None)
     else:
-        raise SystemExit("Provide either --cache-dir <dir> or --live")
-
-    contrib_info = parse_contributions(contrib_html)
+        raise SystemExit("Provide --live, --snapshot, or --cache-dir <dir>")
 
     generate_hero_svg(data, avatar_matrix)
     generate_about_svg()
@@ -1092,7 +1579,7 @@ def main():
     generate_stats_languages_svg(data, contrib_info)
     generate_streak_svg(contrib_info)
     generate_projects_svgs()
-    print("Successfully generated all SVG assets in", ASSETS_DIR)
+    print("Successfully generated all animated SVG assets in", ASSETS_DIR)
 
 
 if __name__ == "__main__":

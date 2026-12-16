@@ -1,26 +1,57 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="284" viewBox="0 0 880 284" fill="none">
   <defs>
+    <filter id="dotGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.5" result="b" />
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
     <style>
       .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
-      .head-ring { animation: headPulse 2.8s ease-in-out infinite; }
-      @keyframes headPulse {
-        0%, 100% { stroke-opacity: 1; }
-        50% { stroke-opacity: 0.4; }
+      .sonar {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: sonarRing 2.6s ease-out infinite;
+      }
+      .packet {
+        animation: railClimb 3.4s ease-in-out infinite;
+      }
+      .node-pulse {
+        animation: nodeLit 3.4s ease-in-out infinite;
+      }
+      .row-glow {
+        animation: rowFade 5.4s ease-in-out infinite;
+      }
+      @keyframes sonarRing {
+        0% { transform: scale(1); opacity: 0.85; }
+        100% { transform: scale(2.4); opacity: 0; }
+      }
+      @keyframes railClimb {
+        0% { transform: translateY(0px); opacity: 0; }
+        12% { opacity: 1; }
+        88% { opacity: 1; }
+        100% { transform: translateY(-170px); opacity: 0; }
+      }
+      @keyframes nodeLit {
+        0%, 100% { fill: #b91c1c; }
+        30% { fill: #ff5c57; }
+      }
+      @keyframes rowFade {
+        0%, 100% { opacity: 0.86; }
+        25% { opacity: 1; }
       }
     </style>
   </defs>
 
   <rect x="1" y="1" width="878" height="282" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
 
-  <!-- Section Header -->
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">about</text>
   <text x="96" y="30" class="mono" fill="#6b7280" font-size="12">git log --graph --oneline</text>
   <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">verified commits</text>
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Vertical Git Rail -->
+  <!-- Vertical Git Rail + Live Climbing Data Packet -->
   <line x1="42" y1="78" x2="42" y2="248" stroke="#7f1d1d" stroke-width="2" />
+  <circle cx="42" cy="248" r="3.4" fill="#ff7a72" filter="url(#dotGlow)" class="packet" />
 
-  <circle cx="42" cy="78" r="6.2" fill="#0b0b0f" stroke="#ff453a" stroke-width="2" class="head-ring" /><circle cx="42" cy="78" r="2.6" fill="#ff453a" /><text x="64" y="82" class="mono" font-size="12.5"><tspan fill="#ef4444" font-weight="600">b09c3fe</tspan><tspan fill="#ff5c57" font-weight="600"> (HEAD -&gt; main)</tspan><tspan fill="#f4f4f5"> deployed CRISP-DM audio, image &amp; land-cover ML services on Docker</tspan></text><text x="852" y="82" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Dec 2026</text><circle cx="42" cy="112" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" /><text x="64" y="116" class="mono" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">984cf24</tspan><tspan fill="#d4d4d8"> built Yuris Hybrid Search (BM25 + LSA 128D) with Laravel &amp; Python</tspan></text><text x="852" y="116" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Dec 2026</text><circle cx="42" cy="146" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" /><text x="64" y="150" class="mono" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">f357169</tspan><tspan fill="#d4d4d8"> dockerized RPC room-booking stack behind Nginx reverse proxy</tspan></text><text x="852" y="150" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Oct 2026</text><circle cx="42" cy="180" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" /><text x="64" y="184" class="mono" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">c3eb546</tspan><tspan fill="#d4d4d8"> shipped Sentinel-2 East Java land-cover classification web app</tspan></text><text x="852" y="184" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Oct 2026</text><circle cx="42" cy="214" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" /><text x="64" y="218" class="mono" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">4a677e8</tspan><tspan fill="#d4d4d8"> configured production-ready full-stack Django deployments</tspan></text><text x="852" y="218" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">May 2026</text><circle cx="42" cy="248" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" /><text x="64" y="252" class="mono" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">82583cc</tspan><tspan fill="#d4d4d8"> init: backend PHP/PDO web systems &amp; Ubuntu home server maintenance</tspan></text><text x="852" y="252" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">2024-25</text>
+  <circle cx="42" cy="78" r="6" fill="none" stroke="#ff4b45" stroke-width="1.5" class="sonar" /><circle cx="42" cy="78" r="6.2" fill="#0b0b0f" stroke="#ff453a" stroke-width="2" /><circle cx="42" cy="78" r="2.8" fill="#ff5c57" /><text x="64" y="82" class="mono row-glow" style="animation-delay:0.00s" font-size="12.5"><tspan fill="#ef4444" font-weight="600">b09c3fe</tspan><tspan fill="#ff5c57" font-weight="600"> (HEAD -&gt; main)</tspan><tspan fill="#f4f4f5"> deployed CRISP-DM audio, image &amp; land-cover ML services on Docker</tspan></text><text x="852" y="82" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Dec 2026</text><circle cx="42" cy="112" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" class="node-pulse" style="animation-delay:2.20s" /><text x="64" y="116" class="mono row-glow" style="animation-delay:0.45s" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">984cf24</tspan><tspan fill="#d4d4d8"> built Yuris Hybrid Search (BM25 + LSA 128D) with Laravel &amp; Python</tspan></text><text x="852" y="116" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Dec 2026</text><circle cx="42" cy="146" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" class="node-pulse" style="animation-delay:1.65s" /><text x="64" y="150" class="mono row-glow" style="animation-delay:0.90s" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">f357169</tspan><tspan fill="#d4d4d8"> dockerized RPC room-booking stack behind Nginx reverse proxy</tspan></text><text x="852" y="150" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Oct 2026</text><circle cx="42" cy="180" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" class="node-pulse" style="animation-delay:1.10s" /><text x="64" y="184" class="mono row-glow" style="animation-delay:1.35s" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">c3eb546</tspan><tspan fill="#d4d4d8"> shipped Sentinel-2 East Java land-cover classification web app</tspan></text><text x="852" y="184" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">Oct 2026</text><circle cx="42" cy="214" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" class="node-pulse" style="animation-delay:0.55s" /><text x="64" y="218" class="mono row-glow" style="animation-delay:1.80s" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">4a677e8</tspan><tspan fill="#d4d4d8"> configured production-ready full-stack Django deployments</tspan></text><text x="852" y="218" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">May 2026</text><circle cx="42" cy="248" r="4.2" fill="#dc2626" stroke="#0b0b0f" stroke-width="1.6" class="node-pulse" style="animation-delay:0.00s" /><text x="64" y="252" class="mono row-glow" style="animation-delay:2.25s" font-size="12.5"><tspan fill="#b91c1c" font-weight="600">82583cc</tspan><tspan fill="#d4d4d8"> init: backend PHP/PDO web systems &amp; Ubuntu home server maintenance</tspan></text><text x="852" y="252" text-anchor="end" class="mono" fill="#6b7280" font-size="11.5">2024-25</text>
 </svg>
