@@ -2,20 +2,24 @@
 """
 Generate animated dark-crimson terminal SVGs for IlhamInsight's GitHub Profile README.
 
+Features:
+  - HD Crimson LED-matrix portrait + floating neon LED "ILHAM" + live 3-line typing terminal
+  - Animated git log --graph with climbing commit signal & HEAD sonar ring
+  - Floating-wave 10-card tech stack (no Java)
+  - Equalizer stats bars + 10x10 diagonal-ripple programming languages matrix (no Docker, no Java)
+  - 52-week contribution heatmap with a classic retro Nokia Snake eating glowing pixel apples
+  - Sweeping-laser clickable project cards
+
 Usage:
-  # Local generation from cached snapshot (instant, offline-safe):
   python scripts/generate_svgs.py --snapshot
-
-  # Local generation from scratch cache directory (recomputes avatar matrix too):
   python scripts/generate_svgs.py --cache-dir <dir>
-
-  # Live generation (used by GitHub Actions daily workflow; uses GraphQL with GITHUB_TOKEN
-  # and safely falls back to scripts/github_snapshot.json if unauthenticated REST hits rate limit):
   python scripts/generate_svgs.py --live
 """
 
 import argparse
+import base64
 import html as html_mod
+import io
 import json
 import math
 import os
@@ -28,11 +32,11 @@ from pathlib import Path
 USERNAME = "IlhamInsight"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = REPO_ROOT / "assets"
-AVATAR_MATRIX_PATH = REPO_ROOT / "scripts" / "avatar_matrix.json"
+AVATAR_HD_B64_PATH = REPO_ROOT / "scripts" / "avatar_hd.b64"
 SNAPSHOT_PATH = REPO_ROOT / "scripts" / "github_snapshot.json"
 CONTRIB_CACHE_PATH = REPO_ROOT / "scripts" / "contributions_snapshot.json"
 
-# Only true programming & web markup/style languages (exclude Docker, Jupyter JSON, Java, Hack, Shell)
+# Strictly true programming & web languages (exclude Docker, Jupyter JSON, Java, Hack, Shell)
 EXCLUDED_LANGUAGES = {
     "_error",
     "Dockerfile",
@@ -150,7 +154,7 @@ def fetch_live_graphql(token):
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
-            "User-Agent": "IlhamInsight-Profile-Generator/2.0",
+            "User-Agent": "IlhamInsight-Profile-Generator/2.1",
         },
         method="POST",
     )
@@ -207,7 +211,7 @@ def fetch_live_graphql(token):
 def fetch_live_rest(token=None):
     snapshot = load_snapshot()
     headers = {
-        "User-Agent": "IlhamInsight-Profile-Generator/2.0",
+        "User-Agent": "IlhamInsight-Profile-Generator/2.1",
         "Accept": "application/vnd.github+json",
     }
     if token:
@@ -401,130 +405,70 @@ def fmt_short_date(iso_str):
 
 
 # ---------------------------------------------------------------------------
-# Compute 34x34 dot-matrix portrait from avatar image
+# Build HD Crimson LED-Matrix Avatar (full character framing, crystal-clear!)
 # ---------------------------------------------------------------------------
-def build_avatar_matrix(avatar_path=None, size=34):
+def build_hd_avatar_b64(avatar_path=None):
     if avatar_path and Path(avatar_path).exists():
         try:
-            from PIL import Image, ImageEnhance, ImageFilter
-            img = Image.open(avatar_path).convert("RGB")
-            w, h = img.size
-            cropped = img.crop((int(w * 0.16), int(h * 0.01), int(w * 0.84), int(h * 0.74)))
-            cropped = cropped.filter(ImageFilter.UnsharpMask(radius=2, percent=165, threshold=3))
-            cropped = ImageEnhance.Contrast(cropped).enhance(1.32)
-            small = cropped.resize((size, size), Image.Resampling.LANCZOS)
+            from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+            # Keep full character framing — NO tight cropping!
+            img = Image.open(avatar_path).convert("RGB").resize((216, 216), Image.Resampling.LANCZOS)
+            img = img.filter(ImageFilter.UnsharpMask(radius=1.4, percent=135, threshold=2))
+            img = ImageEnhance.Contrast(img).enhance(1.12)
 
-            matrix = []
-            cx = (size - 1) / 2.0
-            cy = size * 0.49
-            for y in range(size):
-                row = []
-                for x in range(size):
-                    r, g, b = small.getpixel((x, y))
-                    nx = (x - cx) / (size * 0.5)
-                    ny = (y - cy) / (size * 0.5)
-
-                    if ny < 0.28:
-                        ell = (nx / 0.74) ** 2 + ((ny + 0.08) / 0.85) ** 2
+            px = img.load()
+            for y in range(216):
+                for x in range(216):
+                    r, g, b = px[x, y]
+                    lum = (0.30 * r + 0.56 * g + 0.14 * b) / 255.0
+                    if lum < 0.5:
+                        t = lum / 0.5
+                        dr = int(12 + t * (195 - 12))
+                        dg = int(8 + t * (26 - 8))
+                        db = int(12 + t * (30 - 12))
                     else:
-                        ell = (nx / 0.90) ** 2 + ((ny - 0.18) / 0.86) ** 2
-                    if ell > 1.02:
-                        row.append(0)
-                        continue
+                        t = (lum - 0.5) / 0.5
+                        dr = int(195 + t * (255 - 195))
+                        dg = int(26 + t * (175 - 26))
+                        db = int(30 + t * (160 - 30))
+                    # 76% crimson duotone grade + 24% original for sharp natural detail & eyes
+                    nr = min(255, int(dr * 0.76 + r * 0.24))
+                    ng = min(255, int(dg * 0.76 + g * 0.24))
+                    nb = min(255, int(db * 0.76 + b * 0.24))
+                    px[x, y] = (nr, ng, nb)
 
-                    mx, mn = max(r, g, b), min(r, g, b)
-                    sat = (mx - mn) / (mx + 1.0)
-                    lum = (0.35 * r + 0.45 * g + 0.20 * b) / 255.0
+            # Fine 4px LED matrix scan-grid overlay
+            overlay = Image.new("RGBA", (216, 216), (0, 0, 0, 0))
+            od = ImageDraw.Draw(overlay)
+            for i in range(0, 216, 4):
+                od.line([(i, 0), (i, 215)], fill=(11, 11, 15, 86), width=1)
+                od.line([(0, i), (215, i)], fill=(11, 11, 15, 86), width=1)
 
-                    core_face = (nx / 0.42) ** 2 + ((ny - 0.06) / 0.46) ** 2
-                    is_moon = (ny < 0.06 and core_face > 1.0 and lum > 0.60 and sat < 0.28)
-                    is_outer_wave = (ell > 0.58 and lum > 0.50 and sat < 0.30)
-                    if is_moon or is_outer_wave:
-                        row.append(0)
-                        continue
-
-                    red_boost = max(0.0, (r - b) / 255.0)
-                    val = lum * 0.76 + red_boost * 0.44
-                    if core_face < 0.85:
-                        val += 0.10 * (1.0 - core_face / 0.85)
-                    elif ny > 0.32 and abs(nx) > 0.30:
-                        val *= 0.74
-
-                    if ell < 0.76:
-                        val = max(val, 0.19)
-                    else:
-                        val *= max(0.0, 1.0 - (ell - 0.76) / 0.26)
-
-                    if val < 0.12:
-                        lvl = 0
-                    elif val < 0.25:
-                        lvl = 1
-                    elif val < 0.39:
-                        lvl = 2
-                    elif val < 0.55:
-                        lvl = 3
-                    elif val < 0.71:
-                        lvl = 4
-                    else:
-                        lvl = 5
-                    row.append(lvl)
-                matrix.append(row)
-
-            AVATAR_MATRIX_PATH.parent.mkdir(parents=True, exist_ok=True)
-            AVATAR_MATRIX_PATH.write_text(json.dumps(matrix), encoding="utf-8")
-            return matrix
+            composed = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+            buf = io.BytesIO()
+            composed.save(buf, format="JPEG", quality=88, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            AVATAR_HD_B64_PATH.parent.mkdir(parents=True, exist_ok=True)
+            AVATAR_HD_B64_PATH.write_text(b64, encoding="utf-8")
+            return b64
         except Exception as e:
-            print("Avatar matrix generation skipped:", e)
+            print("HD avatar build skipped:", e)
 
-    if AVATAR_MATRIX_PATH.exists():
-        return json.loads(AVATAR_MATRIX_PATH.read_text(encoding="utf-8"))
-    return [[0] * size for _ in range(size)]
+    if AVATAR_HD_B64_PATH.exists():
+        return AVATAR_HD_B64_PATH.read_text(encoding="utf-8").strip()
+    return ""
 
 
 # ---------------------------------------------------------------------------
 # 1. ANIMATED HERO SVG (880 x 262)
-#    - Scanning cyber beam over 34x34 dot-matrix portrait
+#    - Full-frame crystal-clear HD Crimson LED portrait + animated scanline
 #    - Floating + neon wave LED "ILHAM" wordmark with soft crimson glow
-#    - Live 3-line typing terminal animation (type -> pause -> erase -> next)
+#    - Live 3-line typing terminal animation
 #    - Sweeping top laser border
 # ---------------------------------------------------------------------------
-def generate_hero_svg(data, avatar_matrix):
+def generate_hero_svg(data, avatar_b64):
     public_repos = data["user"].get("public_repos", 28)
 
-    palette = {
-        0: None,
-        1: "#380d12",
-        2: "#6b141a",
-        3: "#a81d22",
-        4: "#e02a2a",
-        5: "#ff564c",
-    }
-
-    portrait_rects = []
-    n_grid = len(avatar_matrix) or 34
-    cell = 204.0 / n_grid
-    dot = round(cell * 0.78, 2)
-    ox, oy = 28.0, 28.0
-    for r_idx, row in enumerate(avatar_matrix):
-        for c_idx, lvl in enumerate(row):
-            if lvl == 0:
-                continue
-            x = ox + c_idx * cell
-            y = oy + r_idx * cell
-            if lvl == 5:
-                delay = ((r_idx * 3 + c_idx) % 10) * 0.28
-                portrait_rects.append(
-                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{dot}" height="{dot}" rx="1.1" '
-                    f'fill="{palette[lvl]}" class="px-spark" style="animation-delay:{delay:.2f}s" />'
-                )
-            else:
-                portrait_rects.append(
-                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{dot}" height="{dot}" rx="1.1" fill="{palette[lvl]}" />'
-                )
-
-    # Animated LED Pixel-Block Wordmark "ILHAM"
-    # Each letter is grouped so it bobs smoothly in a harmonic wave,
-    # while individual lit LEDs ripple left-to-right with a bright neon flare!
     word = "ILHAM"
     wx_start = 286.0
     wy_start = 36.0
@@ -566,6 +510,12 @@ def generate_hero_svg(data, avatar_matrix):
     cursor_x = wx_start + cur_col * step
     cursor_y = wy_start + 6 * step
 
+    portrait_img_tag = (
+        f'<image href="data:image/jpeg;base64,{avatar_b64}" x="24" y="23" width="216" height="216" preserveAspectRatio="xMidYMid slice" />'
+        if avatar_b64
+        else '<rect x="24" y="23" width="216" height="216" fill="#1c0d11" />'
+    )
+
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="262" viewBox="0 0 880 262" fill="none">
   <defs>
     <radialGradient id="heroGlow" cx="68%" cy="32%" r="58%">
@@ -573,13 +523,13 @@ def generate_hero_svg(data, avatar_matrix):
       <stop offset="55%" stop-color="#7f1d1d" stop-opacity="0.06" />
       <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="avatarGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.18" />
-      <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0" />
+    <radialGradient id="portraitVignette" cx="50%" cy="48%" r="68%">
+      <stop offset="58%" stop-color="#0b0b0f" stop-opacity="0" />
+      <stop offset="100%" stop-color="#0b0b0f" stop-opacity="0.62" />
     </radialGradient>
     <linearGradient id="scanBeam" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ff4b45" stop-opacity="0" />
-      <stop offset="50%" stop-color="#ff4b45" stop-opacity="0.34" />
+      <stop offset="50%" stop-color="#ff5c57" stop-opacity="0.32" />
       <stop offset="100%" stop-color="#ff4b45" stop-opacity="0" />
     </linearGradient>
     <linearGradient id="topLaser" x1="0" y1="0" x2="1" y2="0">
@@ -591,7 +541,7 @@ def generate_hero_svg(data, avatar_matrix):
       <feGaussianBlur stdDeviation="5.5" />
     </filter>
     <clipPath id="portraitClip">
-      <rect x="24" y="24" width="212" height="212" rx="12" />
+      <rect x="24" y="23" width="216" height="216" rx="12" />
     </clipPath>
     <clipPath id="cardClip">
       <rect x="1" y="1" width="878" height="260" rx="14" />
@@ -605,32 +555,15 @@ def generate_hero_svg(data, avatar_matrix):
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
       .sans {{ font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }}
 
-      .letter-float {{
-        animation: letterWave 3.2s ease-in-out infinite;
-      }}
-      .led-lit {{
-        animation: ledShimmer 3.0s ease-in-out infinite;
-      }}
-      .neon-halo {{
-        animation: haloPulse 3.2s ease-in-out infinite;
-      }}
-      .px-spark {{
-        animation: sparkPulse 2.8s ease-in-out infinite;
-      }}
-      .scanline {{
-        animation: portraitScan 4.2s ease-in-out infinite;
-      }}
-      .laser-bar {{
-        animation: laserSweep 4.8s linear infinite;
-      }}
-      .cursor {{
-        animation: blink 1.05s steps(2, start) infinite;
-      }}
-      .status-dot {{
-        animation: statusPulse 2.2s ease-in-out infinite;
-      }}
+      .letter-float {{ animation: letterWave 3.2s ease-in-out infinite; }}
+      .led-lit {{ animation: ledShimmer 3.0s ease-in-out infinite; }}
+      .neon-halo {{ animation: haloPulse 3.2s ease-in-out infinite; }}
+      .scanline {{ animation: portraitScan 4.2s ease-in-out infinite; }}
+      .frame-glow {{ animation: framePulse 3.4s ease-in-out infinite; }}
+      .laser-bar {{ animation: laserSweep 4.8s linear infinite; }}
+      .cursor {{ animation: blink 1.05s steps(2, start) infinite; }}
+      .status-dot {{ animation: statusPulse 2.2s ease-in-out infinite; }}
 
-      /* Live 3-line terminal typing ticker (12s total cycle = 4s per line) */
       .term-line-1 {{ opacity: 1; animation: showLine1 12s linear infinite; }}
       .term-line-2 {{ opacity: 0; animation: showLine2 12s linear infinite; }}
       .term-line-3 {{ opacity: 0; animation: showLine3 12s linear infinite; }}
@@ -640,7 +573,7 @@ def generate_hero_svg(data, avatar_matrix):
         50% {{ transform: translateY(-4px); }}
       }}
       @keyframes ledShimmer {{
-        0%, 100% {{ opacity: 0.86; filter: brightness(1); }}
+        0%, 100% {{ opacity: 0.86; }}
         25% {{ opacity: 1; fill: #ff7a72; }}
         50% {{ opacity: 0.92; }}
       }}
@@ -648,15 +581,15 @@ def generate_hero_svg(data, avatar_matrix):
         0%, 100% {{ opacity: 0.22; }}
         50% {{ opacity: 0.44; }}
       }}
-      @keyframes sparkPulse {{
-        0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.45; }}
+      @keyframes framePulse {{
+        0%, 100% {{ stroke-opacity: 0.35; }}
+        50% {{ stroke-opacity: 0.78; }}
       }}
       @keyframes portraitScan {{
-        0% {{ transform: translateY(-32px); opacity: 0; }}
+        0% {{ transform: translateY(-28px); opacity: 0; }}
         12% {{ opacity: 1; }}
         88% {{ opacity: 1; }}
-        100% {{ transform: translateY(224px); opacity: 0; }}
+        100% {{ transform: translateY(226px); opacity: 0; }}
       }}
       @keyframes laserSweep {{
         0% {{ transform: translateX(-260px); }}
@@ -670,7 +603,6 @@ def generate_hero_svg(data, avatar_matrix):
         0%, 100% {{ opacity: 1; }}
         50% {{ opacity: 0.3; }}
       }}
-
       @keyframes showLine1 {{
         0%, 32.5% {{ opacity: 1; }}
         33.3%, 100% {{ opacity: 0; }}
@@ -691,19 +623,22 @@ def generate_hero_svg(data, avatar_matrix):
   <rect x="1" y="1" width="878" height="260" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
   <rect x="1" y="1" width="878" height="260" rx="14" fill="url(#heroGlow)" />
 
-  <!-- Sweeping neon top border laser -->
   <g clip-path="url(#cardClip)">
     <rect x="0" y="1" width="240" height="2.4" fill="url(#topLaser)" class="laser-bar" />
   </g>
 
-  <circle cx="134" cy="131" r="108" fill="url(#avatarGlow)" />
-  <line x1="258" y1="28" x2="258" y2="234" stroke="#1b1b24" stroke-width="1" />
+  <line x1="262" y1="28" x2="262" y2="234" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Dot-matrix portrait + animated cyber scanline -->
+  <!-- Crystal-clear Full-Frame HD Crimson LED Portrait + Cyber Scanline -->
   <g clip-path="url(#portraitClip)">
-    <g id="avatar-matrix">{"".join(portrait_rects)}</g>
-    <rect x="24" y="24" width="212" height="24" fill="url(#scanBeam)" class="scanline" />
+    {portrait_img_tag}
+    <rect x="24" y="23" width="216" height="216" fill="url(#portraitVignette)" />
+    <rect x="24" y="23" width="216" height="22" fill="url(#scanBeam)" class="scanline" />
   </g>
+  <rect x="24" y="23" width="216" height="216" rx="12" fill="none" stroke="#ef4444" stroke-width="1.4" class="frame-glow" />
+
+  <!-- Subtle LED corner brackets on portrait frame -->
+  <path d="M24 37V23h14M226 23h14v14M240 225v14h-14M38 239H24v-14" stroke="#ff5c57" stroke-width="2" stroke-linecap="round" />
 
   <!-- Soft neon glow halo behind ILHAM -->
   <g filter="url(#neonBlur)" class="neon-halo">
@@ -721,7 +656,7 @@ def generate_hero_svg(data, avatar_matrix):
     Backend Developer &amp; Home Server Administrator
   </text>
 
-  <!-- Live Animated Typing Terminal Line (3 rotating factual messages, seamless transparent clip) -->
+  <!-- Live Animated Typing Terminal Line -->
   <g>
     <text x="286" y="201" class="mono" fill="#ef4444" font-size="12.5" font-weight="700">$&gt;</text>
     <g clip-path="url(#typeClip)">
@@ -735,7 +670,6 @@ def generate_hero_svg(data, avatar_matrix):
         <text x="308" y="201" class="mono" fill="#e4e4e7" font-size="12.2">Managing Ubuntu home servers &amp; Nginx ops</text>
       </g>
     </g>
-    <!-- Synchronized gliding crimson block caret -->
     <rect x="308" y="190" width="7" height="14" rx="1.5" fill="#ff4b45" class="cursor">
       <animate attributeName="x" values="308;624;624;308;308" keyTimes="0;0.42;0.82;0.96;1" dur="4s" repeatCount="indefinite" />
     </rect>
@@ -751,9 +685,6 @@ def generate_hero_svg(data, avatar_matrix):
 
 # ---------------------------------------------------------------------------
 # 2. ANIMATED ABOUT GIT LOG --GRAPH SVG (880 x 284)
-#    - Live glowing commit signal packet travelling upward along git rail
-#    - Expanding sonar ring on HEAD -> main
-#    - Subtle live row highlight sweep
 # ---------------------------------------------------------------------------
 def generate_about_svg():
     entries = [
@@ -813,38 +744,14 @@ def generate_about_svg():
     </filter>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .sonar {{
-        transform-box: fill-box;
-        transform-origin: center;
-        animation: sonarRing 2.6s ease-out infinite;
-      }}
-      .packet {{
-        animation: railClimb 3.4s ease-in-out infinite;
-      }}
-      .node-pulse {{
-        animation: nodeLit 3.4s ease-in-out infinite;
-      }}
-      .row-glow {{
-        animation: rowFade 5.4s ease-in-out infinite;
-      }}
-      @keyframes sonarRing {{
-        0% {{ transform: scale(1); opacity: 0.85; }}
-        100% {{ transform: scale(2.4); opacity: 0; }}
-      }}
-      @keyframes railClimb {{
-        0% {{ transform: translateY(0px); opacity: 0; }}
-        12% {{ opacity: 1; }}
-        88% {{ opacity: 1; }}
-        100% {{ transform: translateY(-{travel}px); opacity: 0; }}
-      }}
-      @keyframes nodeLit {{
-        0%, 100% {{ fill: #b91c1c; }}
-        30% {{ fill: #ff5c57; }}
-      }}
-      @keyframes rowFade {{
-        0%, 100% {{ opacity: 0.86; }}
-        25% {{ opacity: 1; }}
-      }}
+      .sonar {{ transform-box: fill-box; transform-origin: center; animation: sonarRing 2.6s ease-out infinite; }}
+      .packet {{ animation: railClimb 3.4s ease-in-out infinite; }}
+      .node-pulse {{ animation: nodeLit 3.4s ease-in-out infinite; }}
+      .row-glow {{ animation: rowFade 5.4s ease-in-out infinite; }}
+      @keyframes sonarRing {{ 0% {{ transform: scale(1); opacity: 0.85; }} 100% {{ transform: scale(2.4); opacity: 0; }} }}
+      @keyframes railClimb {{ 0% {{ transform: translateY(0px); opacity: 0; }} 12% {{ opacity: 1; }} 88% {{ opacity: 1; }} 100% {{ transform: translateY(-{travel}px); opacity: 0; }} }}
+      @keyframes nodeLit {{ 0%, 100% {{ fill: #b91c1c; }} 30% {{ fill: #ff5c57; }} }}
+      @keyframes rowFade {{ 0%, 100% {{ opacity: 0.86; }} 25% {{ opacity: 1; }} }}
     </style>
   </defs>
 
@@ -856,7 +763,6 @@ def generate_about_svg():
   <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">verified commits</text>
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Vertical Git Rail + Live Climbing Data Packet -->
   <line x1="42" y1="{start_y - 4}" x2="42" y2="{end_y - 4}" stroke="#7f1d1d" stroke-width="2" />
   <circle cx="42" cy="{end_y - 4}" r="3.4" fill="#ff7a72" filter="url(#dotGlow)" class="packet" />
 
@@ -868,9 +774,6 @@ def generate_about_svg():
 
 # ---------------------------------------------------------------------------
 # 3. ANIMATED STACK SVG (880 x 192)
-#    - Cascading floating wave across all 10 tech cards
-#    - Brand top-accent flare in sync with wave
-#    - Blinking terminal cursor on command header
 # ---------------------------------------------------------------------------
 def generate_stack_svg():
     items = [
@@ -961,29 +864,12 @@ def generate_stack_svg():
   <defs>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .tile-wave {{
-        animation: tileFloat 3.6s ease-in-out infinite;
-      }}
-      .accent-bar {{
-        animation: barFlare 3.6s ease-in-out infinite;
-      }}
-      .cmd-cur {{
-        animation: blink 1.1s steps(2, start) infinite;
-      }}
-      @keyframes tileFloat {{
-        0%, 100% {{ transform: translateY(0px); }}
-        28% {{ transform: translateY(-5px); }}
-        58% {{ transform: translateY(0px); }}
-      }}
-      @keyframes barFlare {{
-        0%, 100% {{ stroke-opacity: 0.35; }}
-        28% {{ stroke-opacity: 1; }}
-        58% {{ stroke-opacity: 0.35; }}
-      }}
-      @keyframes blink {{
-        0%, 49% {{ opacity: 1; }}
-        50%, 100% {{ opacity: 0.1; }}
-      }}
+      .tile-wave {{ animation: tileFloat 3.6s ease-in-out infinite; }}
+      .accent-bar {{ animation: barFlare 3.6s ease-in-out infinite; }}
+      .cmd-cur {{ animation: blink 1.1s steps(2, start) infinite; }}
+      @keyframes tileFloat {{ 0%, 100% {{ transform: translateY(0px); }} 28% {{ transform: translateY(-5px); }} 58% {{ transform: translateY(0px); }} }}
+      @keyframes barFlare {{ 0%, 100% {{ stroke-opacity: 0.35; }} 28% {{ stroke-opacity: 1; }} 58% {{ stroke-opacity: 0.35; }} }}
+      @keyframes blink {{ 0%, 49% {{ opacity: 1; }} 50%, 100% {{ opacity: 0.1; }} }}
     </style>
   </defs>
 
@@ -1005,8 +891,6 @@ def generate_stack_svg():
 
 # ---------------------------------------------------------------------------
 # 4. ANIMATED STATS + LANGUAGES WAFFLE SVG (880 x 264)
-#    - Left: Equalizer-style pulsing stacked crimson pixel bars
-#    - Right: 10x10 diagonal-ripple code language matrix (NO Docker, NO Java!)
 # ---------------------------------------------------------------------------
 def generate_stats_languages_svg(data, contrib_info):
     user = data["user"]
@@ -1076,7 +960,6 @@ def generate_stats_languages_svg(data, contrib_info):
             f'<text x="{bx + bar_w / 2:.1f}" y="236" text-anchor="middle" class="mono" fill="#8b949e" font-size="11">{label}</text>'
         )
 
-    # Strictly REAL programming & web languages (NO Dockerfile, NO Shell, NO Java, NO Jupyter JSON)
     raw = {}
     for rname, ldict in data.get("repo_languages", {}).items():
         if not isinstance(ldict, dict):
@@ -1084,7 +967,6 @@ def generate_stats_languages_svg(data, contrib_info):
         for k, v in ldict.items():
             if k in EXCLUDED_LANGUAGES:
                 continue
-            # Exclude auto-generated JupyterBook HTML build artifacts in proyek_sain_data
             if rname == "proyek_sain_data" and k == "HTML":
                 continue
             raw[k] = raw.get(k, 0) + v
@@ -1149,39 +1031,17 @@ def generate_stats_languages_svg(data, contrib_info):
   <defs>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .eq-blk {{
-        animation: eqWave 2.8s ease-in-out infinite;
-      }}
-      .eq-cap {{
-        animation: eqCapGlow 2.8s ease-in-out infinite;
-      }}
-      .wf-cell {{
-        animation: waffleRipple 3.2s ease-in-out infinite;
-      }}
-      .leg-dot {{
-        animation: dotPulse 3.2s ease-in-out infinite;
-      }}
-      @keyframes eqWave {{
-        0%, 100% {{ opacity: 0.78; }}
-        45% {{ opacity: 1; }}
-      }}
-      @keyframes eqCapGlow {{
-        0%, 100% {{ opacity: 0.85; transform: translateY(0px); }}
-        45% {{ opacity: 1; transform: translateY(-2px); }}
-      }}
-      @keyframes waffleRipple {{
-        0%, 100% {{ opacity: 0.72; }}
-        30% {{ opacity: 1; }}
-        65% {{ opacity: 0.82; }}
-      }}
-      @keyframes dotPulse {{
-        0%, 100% {{ opacity: 0.75; }}
-        50% {{ opacity: 1; }}
-      }}
+      .eq-blk {{ animation: eqWave 2.8s ease-in-out infinite; }}
+      .eq-cap {{ animation: eqCapGlow 2.8s ease-in-out infinite; }}
+      .wf-cell {{ animation: waffleRipple 3.2s ease-in-out infinite; }}
+      .leg-dot {{ animation: dotPulse 3.2s ease-in-out infinite; }}
+      @keyframes eqWave {{ 0%, 100% {{ opacity: 0.78; }} 45% {{ opacity: 1; }} }}
+      @keyframes eqCapGlow {{ 0%, 100% {{ opacity: 0.85; transform: translateY(0px); }} 45% {{ opacity: 1; transform: translateY(-2px); }} }}
+      @keyframes waffleRipple {{ 0%, 100% {{ opacity: 0.72; }} 30% {{ opacity: 1; }} 65% {{ opacity: 0.82; }} }}
+      @keyframes dotPulse {{ 0%, 100% {{ opacity: 0.75; }} 50% {{ opacity: 1; }} }}
     </style>
   </defs>
 
-  <!-- Left Card: Stats -->
   <rect x="1" y="1" width="430" height="262" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">stats</text>
@@ -1189,7 +1049,6 @@ def generate_stats_languages_svg(data, contrib_info):
   <line x1="24" y1="48" x2="408" y2="48" stroke="#1b1b24" stroke-width="1" />
   {"".join(bar_elems)}
 
-  <!-- Right Card: Languages Waffle -->
   <rect x="449" y="1" width="430" height="262" rx="14" fill="#0b0b0f" stroke="#22222b" stroke-width="1.2" />
   <rect x="472" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="490" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">languages</text>
@@ -1203,10 +1062,95 @@ def generate_stats_languages_svg(data, contrib_info):
 
 
 # ---------------------------------------------------------------------------
-# 5. ANIMATED STREAK & 52-WEEK CONTRIBUTION HEATMAP SVG (880 x 204)
-#    - Horizontal crimson wave sweeping active cells across 52 weeks
-#    - Pulsing streak highlight aura & live counter glow
+# 5. ANIMATED STREAK + RETRO NOKIA 3310 SNAKE EATING CONTRIBUTION APPLES (880 x 204)
 # ---------------------------------------------------------------------------
+def build_nokia_snake_path(weeks):
+    """
+    Build a strictly orthogonal, zero-reversal closed grid loop across the
+    53x7 contribution calendar that dynamically visits active contribution
+    cells across the year, then loops cleanly back along row 6 and col 0.
+    """
+    num_w = len(weeks)
+    if num_w < 10:
+        return [(0, 1)], []
+
+    # Divide the 53 weeks into 8 horizontal zones (cols 2 .. num_w-2) and pick
+    # one active commit cell per zone (or a classic arcade weave row if empty).
+    fallback_rows = [3, 1, 4, 0, 5, 1, 4, 2]
+    zone_bounds = [
+        (2, 7), (9, 14), (16, 21), (23, 28),
+        (30, 35), (37, 42), (44, 48), (49, num_w - 2),
+    ]
+    waypoints = []
+    apple_targets = []
+    for z_idx, (c_lo, c_hi) in enumerate(zone_bounds):
+        if c_lo >= num_w - 1:
+            break
+        c_hi = min(c_hi, num_w - 2)
+        best = None
+        for c in range(c_lo, c_hi + 1):
+            for r in range(0, 6):  # Keep row 6 reserved for clean return corridor!
+                item = weeks[c][r]
+                if item is not None and item[1] > 0:
+                    if best is None or item[1] > best[2]:
+                        best = (c, r, item[1])
+        if best is not None:
+            waypoints.append((best[0], best[1]))
+            apple_targets.append((best[0], best[1]))
+        else:
+            mid_c = (c_lo + c_hi) // 2
+            fb_r = fallback_rows[z_idx % len(fallback_rows)]
+            waypoints.append((mid_c, fb_r))
+            if z_idx % 2 == 0:
+                apple_targets.append((mid_c, fb_r))
+
+    path = [(0, 1)]
+
+    def walk_h_then_v(tc, tr):
+        cc, cr = path[-1]
+        while cc != tc:
+            cc += 1 if tc > cc else -1
+            path.append((cc, cr))
+        while cr != tr:
+            cr += 1 if tr > cr else -1
+            path.append((cc, cr))
+
+    # Forward sweep across all waypoints (strictly non-decreasing column -> zero 180-deg reversal)
+    for wc, wr in waypoints:
+        walk_h_then_v(wc, wr)
+
+    # Reach rightmost edge, drop to row 6, sweep all the way back to col 0, climb to (0, 2)
+    walk_h_then_v(num_w - 1, 6)
+    cc, cr = path[-1]
+    while cc > 0:
+        cc -= 1
+        path.append((cc, cr))
+    while cr > 2:
+        cr -= 1
+        path.append((cc, cr))
+
+    # Sanity check: closed orthogonal loop (every step including wrap is exactly 1 cell)
+    n = len(path)
+    for i in range(n):
+        c1, r1 = path[i]
+        c2, r2 = path[(i + 1) % n]
+        assert abs(c1 - c2) + abs(r1 - r2) == 1, f"Non-orthogonal jump at {i}: {(c1,r1)}->{(c2,r2)}"
+
+    # Map apple coordinates to exact step indices where the snake head eats them
+    apple_events = []
+    seen_coords = set()
+    for coord in apple_targets:
+        if coord in seen_coords:
+            continue
+        seen_coords.add(coord)
+        for idx, pt in enumerate(path):
+            if pt == coord:
+                apple_events.append((coord[0], coord[1], idx))
+                break
+
+    return path, apple_events
+
+
 def generate_streak_svg(contrib_info):
     days = contrib_info["days"]
     total = contrib_info["total"]
@@ -1284,6 +1228,94 @@ def generate_streak_svg(contrib_info):
                     f'<rect x="{wx:.1f}" y="{wy:.1f}" width="{sq}" height="{sq}" rx="2" fill="{fill}" />'
                 )
 
+    # --- Build Classic Retro Nokia Snake Overlay ---
+    snake_path, apple_events = build_nokia_snake_path(weeks)
+    n_steps = len(snake_path)
+    dur_s = max(18.0, round(n_steps / 6.8, 1))  # Classic ~6.8 cells/sec Nokia speed
+
+    # Glowing pixel apples that disappear right when the snake head eats them!
+    apples_svg = []
+    for ac, ar, eat_idx in apple_events:
+        ax = ox + ac * step + 1.8
+        ay = oy + ar * step + 1.8
+        t_eat = eat_idx / n_steps
+        t_pre = max(0.001, t_eat - 0.004)
+        t_respawn = min(0.996, t_eat + 0.30)
+        if t_eat < 0.02:
+            vals = "0;0;1;1"
+            kts = f"0;{t_respawn:.4f};{min(0.999, t_respawn + 0.01):.4f};1"
+        else:
+            vals = "1;1;0;0;1;1"
+            kts = f"0;{t_pre:.4f};{t_eat:.4f};{t_respawn:.4f};{min(0.999, t_respawn + 0.008):.4f};1"
+        apples_svg.append(
+            f'<g>'
+            f'<rect x="{ax:.1f}" y="{ay:.1f}" width="5.6" height="5.6" rx="1.2" fill="#fde047" stroke="#f59e0b" stroke-width="0.7">'
+            f'<animate attributeName="opacity" values="{vals}" keyTimes="{kts}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+            f'</rect>'
+            f'</g>'
+        )
+
+    # 8-segment Nokia Snake (tail -> head so head renders on top)
+    # Retro Nokia LCD neon phosphor green palette
+    segments_spec = [
+        (7, 4.8, "#14532d", "1.0"),
+        (6, 5.8, "#166534", "1.2"),
+        (5, 6.8, "#15803d", "1.4"),
+        (4, 7.6, "#16a34a", "1.6"),
+        (3, 8.2, "#16a34a", "1.8"),
+        (2, 8.6, "#22c55e", "1.9"),
+        (1, 9.0, "#22c55e", "2.0"),
+        (0, 9.4, "#4ade80", "2.2"),  # Head
+    ]
+    snake_svg = []
+    for offset, size_px, fill_col, rad in segments_spec:
+        pad = (sq - size_px) / 2.0
+        xs = ";".join(f"{ox + snake_path[(i - offset) % n_steps][0] * step + pad:.1f}" for i in range(n_steps))
+        ys = ";".join(f"{oy + snake_path[(i - offset) % n_steps][1] * step + pad:.1f}" for i in range(n_steps))
+        x0 = ox + snake_path[(-offset) % n_steps][0] * step + pad
+        y0 = oy + snake_path[(-offset) % n_steps][1] * step + pad
+        extra = ' stroke="#bbf7d0" stroke-width="0.8" filter="url(#snakeGlow)"' if offset == 0 else ""
+        snake_svg.append(
+            f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{size_px}" height="{size_px}" rx="{rad}" fill="{fill_col}"{extra}>'
+            f'<animate attributeName="x" values="{xs}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+            f'<animate attributeName="y" values="{ys}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+            f'</rect>'
+        )
+
+    # Two retro dark pixel eyes locked onto the Nokia snake's head (orienting left/right/up/down!)
+    e1_xs, e1_ys, e2_xs, e2_ys = [], [], [], []
+    for i in range(n_steps):
+        c_cur, r_cur = snake_path[i]
+        c_nxt, r_nxt = snake_path[(i + 1) % n_steps]
+        dc, dr = c_nxt - c_cur, r_nxt - r_cur
+        bx = ox + c_cur * step
+        by = oy + r_cur * step
+        if dc > 0:      # Moving RIGHT
+            p1, p2 = (bx + 5.8, by + 2.0), (bx + 5.8, by + 5.6)
+        elif dc < 0:    # Moving LEFT
+            p1, p2 = (bx + 1.8, by + 2.0), (bx + 1.8, by + 5.6)
+        elif dr > 0:    # Moving DOWN
+            p1, p2 = (bx + 2.0, by + 5.8), (bx + 5.6, by + 5.8)
+        else:           # Moving UP
+            p1, p2 = (bx + 2.0, by + 1.8), (bx + 5.6, by + 1.8)
+        e1_xs.append(f"{p1[0]:.1f}")
+        e1_ys.append(f"{p1[1]:.1f}")
+        e2_xs.append(f"{p2[0]:.1f}")
+        e2_ys.append(f"{p2[1]:.1f}")
+
+    snake_svg.append(
+        f'<rect x="{e1_xs[0]}" y="{e1_ys[0]}" width="1.8" height="1.8" rx="0.4" fill="#052e16">'
+        f'<animate attributeName="x" values="{";".join(e1_xs)}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+        f'<animate attributeName="y" values="{";".join(e1_ys)}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+        f'</rect>'
+    )
+    snake_svg.append(
+        f'<rect x="{e2_xs[0]}" y="{e2_ys[0]}" width="1.8" height="1.8" rx="0.4" fill="#052e16">'
+        f'<animate attributeName="x" values="{";".join(e2_xs)}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+        f'<animate attributeName="y" values="{";".join(e2_ys)}" calcMode="discrete" dur="{dur_s}s" repeatCount="indefinite" />'
+        f'</rect>'
+    )
+
     months_svg = "".join(
         f'<text x="{mx:.1f}" y="70" class="mono" fill="#6b7280" font-size="10">{ml}</text>'
         for mx, ml in month_labels
@@ -1304,29 +1336,18 @@ def generate_streak_svg(contrib_info):
 
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="204" viewBox="0 0 880 204" fill="none">
   <defs>
+    <filter id="snakeGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.2" result="blur" />
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
-      .active-cell {{
-        animation: cellShimmer 3.2s ease-in-out infinite;
-      }}
-      .streak-hi {{
-        animation: glowCell 2.2s ease-in-out infinite;
-      }}
-      .total-glow {{
-        animation: numPulse 3s ease-in-out infinite;
-      }}
-      @keyframes cellShimmer {{
-        0%, 100% {{ opacity: 0.72; }}
-        45% {{ opacity: 1; }}
-      }}
-      @keyframes glowCell {{
-        0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.55; }}
-      }}
-      @keyframes numPulse {{
-        0%, 100% {{ fill: #ef4444; }}
-        50% {{ fill: #ff6b66; }}
-      }}
+      .active-cell {{ animation: cellShimmer 3.2s ease-in-out infinite; }}
+      .streak-hi {{ animation: glowCell 2.2s ease-in-out infinite; }}
+      .total-glow {{ animation: numPulse 3s ease-in-out infinite; }}
+      @keyframes cellShimmer {{ 0%, 100% {{ opacity: 0.72; }} 45% {{ opacity: 1; }} }}
+      @keyframes glowCell {{ 0%, 100% {{ opacity: 1; }} 50% {{ opacity: 0.55; }} }}
+      @keyframes numPulse {{ 0%, 100% {{ fill: #ef4444; }} 50% {{ fill: #ff6b66; }} }}
     </style>
   </defs>
 
@@ -1334,7 +1355,13 @@ def generate_streak_svg(contrib_info):
 
   <rect x="24" y="21" width="10" height="10" rx="2" fill="#ef4444" />
   <text x="42" y="30" class="mono" fill="#f4f4f5" font-size="13.5" font-weight="700">streak</text>
-  <text x="104" y="30" class="mono" fill="#6b7280" font-size="12">contribution activity · last 12 months</text>
+  <text x="104" y="30" class="mono" fill="#6b7280" font-size="12">contribution activity · retro snake mode</text>
+
+  <!-- Mini Snake Indicator + Heatmap Legend -->
+  <rect x="652" y="23" width="6" height="6" rx="1.2" fill="#15803d" />
+  <rect x="660" y="23" width="6" height="6" rx="1.2" fill="#22c55e" />
+  <rect x="668" y="23" width="6" height="6" rx="1.2" fill="#4ade80" />
+  <text x="680" y="30" class="mono" fill="#4ade80" font-size="9.5">snake</text>
 
   <text x="746" y="30" class="mono" fill="#6b7280" font-size="10">Less</text>
   <rect x="776" y="21" width="9" height="9" rx="2" fill="#16161e" />
@@ -1353,6 +1380,16 @@ def generate_streak_svg(contrib_info):
   {months_svg}
   {"".join(cells_svg)}
 
+  <!-- Blinking Retro Pixel Food Apples -->
+  <g id="snake-apples">
+    {"".join(apples_svg)}
+  </g>
+
+  <!-- Retro Nokia 3310 Pixel Snake -->
+  <g id="nokia-snake">
+    {"".join(snake_svg)}
+  </g>
+
   <line x1="674" y1="62" x2="674" y2="184" stroke="#1b1b24" stroke-width="1" />
 
   <text x="692" y="88" class="mono total-glow" fill="#ef4444" font-size="22" font-weight="700">{total:,}</text>
@@ -1370,8 +1407,6 @@ def generate_streak_svg(contrib_info):
 
 # ---------------------------------------------------------------------------
 # 6. ANIMATED PROJECTS HEADER + 4 CLICKABLE FEATURED PROJECT CARDS
-#    - Sweeping crimson laser line across top of each card
-#    - Live pulsing status dot on LIVE / PAGES badges
 # ---------------------------------------------------------------------------
 def generate_projects_svgs():
     header_svg = '''<svg xmlns="http://www.w3.org/2000/svg" width="880" height="46" viewBox="0 0 880 46" fill="none">
@@ -1494,21 +1529,10 @@ def generate_projects_svgs():
     <style>
       .mono {{ font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }}
       .sans {{ font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }}
-      .card-laser {{
-        animation: cSweep 4.4s linear infinite;
-        animation-delay: {laser_delay:.1f}s;
-      }}
-      .beacon {{
-        animation: bPulse 1.8s ease-in-out infinite;
-      }}
-      @keyframes cSweep {{
-        0% {{ transform: translateX(-160px); }}
-        100% {{ transform: translateX(460px); }}
-      }}
-      @keyframes bPulse {{
-        0%, 100% {{ opacity: 1; }}
-        50% {{ opacity: 0.25; }}
-      }}
+      .card-laser {{ animation: cSweep 4.4s linear infinite; animation-delay: {laser_delay:.1f}s; }}
+      .beacon {{ animation: bPulse 1.8s ease-in-out infinite; }}
+      @keyframes cSweep {{ 0% {{ transform: translateX(-160px); }} 100% {{ transform: translateX(460px); }} }}
+      @keyframes bPulse {{ 0%, 100% {{ opacity: 1; }} 50% {{ opacity: 0.25; }} }}
     </style>
   </defs>
 
@@ -1556,24 +1580,24 @@ def main():
             if full_ok:
                 save_snapshot(data)
             save_contrib_snapshot(contrib_info)
-        avatar_matrix = build_avatar_matrix(None)
+        avatar_b64 = build_hd_avatar_b64(None)
     elif args.cache_dir:
         cdir = Path(args.cache_dir)
         data = json.loads((cdir / "github_data.json").read_text(encoding="utf-8"))
         contrib_html = (cdir / "contributions.html").read_text(encoding="utf-8")
         contrib_info = parse_contributions(contrib_html)
         save_contrib_snapshot(contrib_info)
-        avatar_matrix = build_avatar_matrix(cdir / "avatar.png")
+        avatar_b64 = build_hd_avatar_b64(cdir / "avatar.png")
     elif args.snapshot:
         data = load_snapshot()
         if not data:
             raise SystemExit("scripts/github_snapshot.json not found.")
         contrib_info = load_contrib_snapshot()
-        avatar_matrix = build_avatar_matrix(None)
+        avatar_b64 = build_hd_avatar_b64(None)
     else:
         raise SystemExit("Provide --live, --snapshot, or --cache-dir <dir>")
 
-    generate_hero_svg(data, avatar_matrix)
+    generate_hero_svg(data, avatar_b64)
     generate_about_svg()
     generate_stack_svg()
     generate_stats_languages_svg(data, contrib_info)

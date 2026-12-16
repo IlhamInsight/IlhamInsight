@@ -6,38 +6,14 @@
     </filter>
     <style>
       .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
-      .sonar {
-        transform-box: fill-box;
-        transform-origin: center;
-        animation: sonarRing 2.6s ease-out infinite;
-      }
-      .packet {
-        animation: railClimb 3.4s ease-in-out infinite;
-      }
-      .node-pulse {
-        animation: nodeLit 3.4s ease-in-out infinite;
-      }
-      .row-glow {
-        animation: rowFade 5.4s ease-in-out infinite;
-      }
-      @keyframes sonarRing {
-        0% { transform: scale(1); opacity: 0.85; }
-        100% { transform: scale(2.4); opacity: 0; }
-      }
-      @keyframes railClimb {
-        0% { transform: translateY(0px); opacity: 0; }
-        12% { opacity: 1; }
-        88% { opacity: 1; }
-        100% { transform: translateY(-170px); opacity: 0; }
-      }
-      @keyframes nodeLit {
-        0%, 100% { fill: #b91c1c; }
-        30% { fill: #ff5c57; }
-      }
-      @keyframes rowFade {
-        0%, 100% { opacity: 0.86; }
-        25% { opacity: 1; }
-      }
+      .sonar { transform-box: fill-box; transform-origin: center; animation: sonarRing 2.6s ease-out infinite; }
+      .packet { animation: railClimb 3.4s ease-in-out infinite; }
+      .node-pulse { animation: nodeLit 3.4s ease-in-out infinite; }
+      .row-glow { animation: rowFade 5.4s ease-in-out infinite; }
+      @keyframes sonarRing { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(2.4); opacity: 0; } }
+      @keyframes railClimb { 0% { transform: translateY(0px); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateY(-170px); opacity: 0; } }
+      @keyframes nodeLit { 0%, 100% { fill: #b91c1c; } 30% { fill: #ff5c57; } }
+      @keyframes rowFade { 0%, 100% { opacity: 0.86; } 25% { opacity: 1; } }
     </style>
   </defs>
 
@@ -49,7 +25,6 @@
   <text x="854" y="30" text-anchor="end" class="mono" fill="#52525b" font-size="11.5">verified commits</text>
   <line x1="24" y1="48" x2="856" y2="48" stroke="#1b1b24" stroke-width="1" />
 
-  <!-- Vertical Git Rail + Live Climbing Data Packet -->
   <line x1="42" y1="78" x2="42" y2="248" stroke="#7f1d1d" stroke-width="2" />
   <circle cx="42" cy="248" r="3.4" fill="#ff7a72" filter="url(#dotGlow)" class="packet" />
 
