@@ -3,198 +3,242 @@
     "login": "IlhamInsight",
     "name": "Z e x n.",
     "public_repos": 28,
-    "followers": 7,
-    "following": 6
+    "followers": 7
   },
   "repos": [
     {
-      "name": "klasifikasi-tutupan-lahan",
+      "name": "Website-personal",
       "fork": false,
-      "stargazers_count": 0,
-      "language": "Python"
-    },
-    {
-      "name": "klasifikasi-penataan-alas-kaki",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Python"
-    },
-    {
-      "name": "klasifikasi-suara",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Python"
-    },
-    {
-      "name": "RuangOka",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Python"
-    },
-    {
-      "name": "search_engine_yuris",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Blade"
-    },
-    {
-      "name": "penerapan_paralel_sister",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "JavaScript"
-    },
-    {
-      "name": "IlhamInsight",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": null
-    },
-    {
-      "name": "deploy-psd-b",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "HTML"
-    },
-    {
-      "name": "proyek_sain_data",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Jupyter Notebook"
-    },
-    {
-      "name": "beautyland",
-      "fork": true,
-      "stargazers_count": 0,
-      "language": null
-    },
-    {
-      "name": "sentinel2-jatim-lulc-app",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Python"
-    },
-    {
-      "name": "Sistem_Inventaris_java",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "HTML"
-    },
-    {
-      "name": "room-book_RPC",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "JavaScript"
-    },
-    {
-      "name": "RPC_sister",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Blade"
-    },
-    {
-      "name": "sitem_frontend_books_rooms",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": null
-    },
-    {
-      "name": "Materi_CRUD",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "PHP"
-    },
-    {
-      "name": "KAL",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Jupyter Notebook"
-    },
-    {
-      "name": "Temu_Kembali_Informasi",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "Blade"
-    },
-    {
-      "name": "github-collaboration",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": null
-    },
-    {
-      "name": "Teachable-Machine",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "JavaScript"
-    },
-    {
-      "name": "full_stack_django",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "JavaScript"
-    },
-    {
-      "name": "PAW_BU_IFADA_ALL",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "PHP"
-    },
-    {
-      "name": "learn_paw",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "PHP"
-    },
-    {
-      "name": "PAW2025-1-D06",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": "PHP"
-    },
-    {
-      "name": "belajar_web_berita",
-      "fork": false,
-      "stargazers_count": 0,
-      "language": null
+      "stargazers_count": 0
     },
     {
       "name": "Learn_database_PDO_PHP",
       "fork": false,
-      "stargazers_count": 0,
-      "language": "PHP"
+      "stargazers_count": 0
     },
     {
-      "name": "2025-2026_Gasal_PAW_D",
-      "fork": true,
-      "stargazers_count": 0,
-      "language": "PHP"
-    },
-    {
-      "name": "Website-personal",
+      "name": "belajar_web_berita",
       "fork": false,
-      "stargazers_count": 0,
-      "language": "HTML"
+      "stargazers_count": 0
+    },
+    {
+      "name": "PAW2025-1-D06",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "learn_paw",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "PAW_BU_IFADA_ALL",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "KAL",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "full_stack_django",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "Teachable-Machine",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "github-collaboration",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "Temu_Kembali_Informasi",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "Materi_CRUD",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "sitem_frontend_books_rooms",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "proyek_sain_data",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "RPC_sister",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "sentinel2-jatim-lulc-app",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "room-book_RPC",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "Sistem_Inventaris_java",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "deploy-psd-b",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "IlhamInsight",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "penerapan_paralel_sister",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "search_engine_yuris",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "RuangOka",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "klasifikasi-tutupan-lahan",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "klasifikasi-suara",
+      "fork": false,
+      "stargazers_count": 0
+    },
+    {
+      "name": "klasifikasi-penataan-alas-kaki",
+      "fork": false,
+      "stargazers_count": 0
     }
   ],
   "repo_languages": {
-    "klasifikasi-tutupan-lahan": {
-      "Python": 57932,
-      "Dockerfile": 716
+    "Website-personal": {
+      "HTML": 1212,
+      "CSS": 1141
     },
-    "klasifikasi-penataan-alas-kaki": {
-      "Python": 143309,
-      "Dockerfile": 1102
+    "Learn_database_PDO_PHP": {
+      "PHP": 8744,
+      "CSS": 1583,
+      "Hack": 574
     },
-    "klasifikasi-suara": {
-      "Python": 79840,
-      "Dockerfile": 1019
+    "belajar_web_berita": {},
+    "PAW2025-1-D06": {
+      "PHP": 9793,
+      "Hack": 751
     },
-    "RuangOka": {
-      "Python": 234553,
-      "JavaScript": 207205,
+    "learn_paw": {
+      "PHP": 88456,
+      "CSS": 13515,
+      "Hack": 193
+    },
+    "PAW_BU_IFADA_ALL": {
+      "PHP": 52391,
+      "Hack": 9909,
+      "HTML": 6629,
+      "CSS": 4068
+    },
+    "KAL": {
+      "Jupyter Notebook": 241910,
+      "Python": 11491,
+      "CSS": 105
+    },
+    "full_stack_django": {
+      "JavaScript": 178867,
+      "Python": 121276,
       "CSS": 3804,
-      "HTML": 1574,
-      "Dockerfile": 1422,
+      "HTML": 457,
+      "Shell": 243
+    },
+    "Teachable-Machine": {
+      "JavaScript": 37299,
+      "CSS": 31419,
+      "HTML": 22104
+    },
+    "github-collaboration": {},
+    "Temu_Kembali_Informasi": {
+      "Blade": 119423,
+      "PHP": 57630,
+      "Python": 11841,
+      "JavaScript": 635,
+      "CSS": 339
+    },
+    "Materi_CRUD": {
+      "PHP": 4784,
+      "CSS": 2487,
+      "Hack": 656
+    },
+    "sitem_frontend_books_rooms": {},
+    "proyek_sain_data": {
+      "Jupyter Notebook": 20718398,
+      "HTML": 2189228,
+      "Python": 701658,
+      "PowerShell": 8310,
+      "Dockerfile": 3433
+    },
+    "RPC_sister": {
+      "Blade": 119289,
+      "PHP": 58361,
+      "Python": 11913,
+      "JavaScript": 635,
+      "CSS": 339
+    },
+    "sentinel2-jatim-lulc-app": {
+      "Python": 51660
+    },
+    "room-book_RPC": {
+      "JavaScript": 177963,
+      "Python": 164219,
+      "CSS": 3804,
+      "HTML": 1544,
+      "Dockerfile": 1269,
+      "Shell": 243
+    },
+    "Sistem_Inventaris_java": {
+      "HTML": 146768,
+      "Java": 138830,
+      "CSS": 4562,
+      "JavaScript": 2366
+    },
+    "deploy-psd-b": {
+      "HTML": 61466,
+      "Python": 30927,
+      "Dockerfile": 1500
+    },
+    "IlhamInsight": {
+      "Python": 68448
+    },
+    "penerapan_paralel_sister": {
+      "JavaScript": 177963,
+      "Python": 164219,
+      "CSS": 3804,
+      "HTML": 1544,
+      "Dockerfile": 1269,
       "Shell": 243
     },
     "search_engine_yuris": {
@@ -205,109 +249,28 @@
       "Shell": 2945,
       "JavaScript": 285
     },
-    "penerapan_paralel_sister": {
-      "JavaScript": 177963,
-      "Python": 164219,
+    "RuangOka": {
+      "Python": 234553,
+      "JavaScript": 207205,
       "CSS": 3804,
-      "HTML": 1544,
-      "Dockerfile": 1269,
+      "HTML": 1574,
+      "Dockerfile": 1422,
       "Shell": 243
     },
-    "IlhamInsight": {},
-    "deploy-psd-b": {
-      "HTML": 61466,
-      "Python": 30927,
-      "Dockerfile": 1500
+    "klasifikasi-tutupan-lahan": {
+      "Python": 57932,
+      "Dockerfile": 716
     },
-    "proyek_sain_data": {
-      "Jupyter Notebook": 20718398,
-      "HTML": 2189228,
-      "Python": 701658,
-      "PowerShell": 8310,
-      "Dockerfile": 3433
+    "klasifikasi-suara": {
+      "Python": 79840,
+      "Dockerfile": 1019
     },
-    "sentinel2-jatim-lulc-app": {
-      "Python": 51660
-    },
-    "Sistem_Inventaris_java": {
-      "HTML": 146768,
-      "Java": 138830,
-      "CSS": 4562,
-      "JavaScript": 2366
-    },
-    "room-book_RPC": {
-      "JavaScript": 177963,
-      "Python": 164219,
-      "CSS": 3804,
-      "HTML": 1544,
-      "Dockerfile": 1269,
-      "Shell": 243
-    },
-    "RPC_sister": {
-      "Blade": 119289,
-      "PHP": 58361,
-      "Python": 11913,
-      "JavaScript": 635,
-      "CSS": 339
-    },
-    "sitem_frontend_books_rooms": {},
-    "Materi_CRUD": {
-      "PHP": 4784,
-      "CSS": 2487,
-      "Hack": 656
-    },
-    "KAL": {
-      "Jupyter Notebook": 241910,
-      "Python": 11491,
-      "CSS": 105
-    },
-    "Temu_Kembali_Informasi": {
-      "Blade": 119423,
-      "PHP": 57630,
-      "Python": 11841,
-      "JavaScript": 635,
-      "CSS": 339
-    },
-    "github-collaboration": {},
-    "Teachable-Machine": {
-      "JavaScript": 37299,
-      "CSS": 31419,
-      "HTML": 22104
-    },
-    "full_stack_django": {
-      "JavaScript": 178867,
-      "Python": 121276,
-      "CSS": 3804,
-      "HTML": 457,
-      "Shell": 243
-    },
-    "PAW_BU_IFADA_ALL": {
-      "PHP": 52391,
-      "Hack": 9909,
-      "HTML": 6629,
-      "CSS": 4068
-    },
-    "learn_paw": {
-      "PHP": 88456,
-      "CSS": 13515,
-      "Hack": 193
-    },
-    "PAW2025-1-D06": {
-      "PHP": 9793,
-      "Hack": 751
-    },
-    "belajar_web_berita": {},
-    "Learn_database_PDO_PHP": {
-      "PHP": 8744,
-      "CSS": 1583,
-      "Hack": 574
-    },
-    "Website-personal": {
-      "HTML": 1212,
-      "CSS": 1141
+    "klasifikasi-penataan-alas-kaki": {
+      "Python": 143309,
+      "Dockerfile": 1102
     }
   },
   "prs_count": 4,
   "issues_count": 0,
-  "commits_count": 118
+  "commits_count": 117
 }
